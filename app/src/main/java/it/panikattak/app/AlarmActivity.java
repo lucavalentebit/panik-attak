@@ -35,7 +35,7 @@ public class AlarmActivity extends Activity {
         TextView clock=Ui.text(this,Store.time(activeAt),58,Ui.TEXT);clock.setGravity(Gravity.CENTER);page.addView(clock);Ui.space(page,12);
         page.addView(Ui.text(this,getString(R.string.alarm_hint),14,Ui.MUTED));Ui.space(page,18);
         TextView dismiss=Ui.button(this,getString(R.string.dismiss_current),Ui.LIME,Ui.INK,()->{Scheduler.dismissCurrent(this,routine,activeAt,puzzle,solvedAnswer);refresh();});dismiss.setVisibility(View.GONE);
-        puzzleView=new PuzzleView(this,puzzle,answer->{solvedAnswer=answer;HabitHistory.current(this,"solved");dismiss.setVisibility(View.VISIBLE);});puzzleView.onWrong=()->HabitHistory.current(this,"wrong");page.addView(puzzleView);HabitHistory.current(this,"displayed");Ui.space(page,16);page.addView(dismiss);Ui.space(page,10);
+        puzzleView=new PuzzleView(this,puzzle,CameraGate.recallDeadline(this,routine,activeAt),answer->{solvedAnswer=answer;HabitHistory.current(this,"solved");dismiss.setVisibility(View.VISIBLE);});puzzleView.onWrong=()->HabitHistory.current(this,"wrong");page.addView(puzzleView);HabitHistory.current(this,"displayed");Ui.space(page,16);page.addView(dismiss);Ui.space(page,10);
         page.addView(Ui.button(this,getString(R.string.stop_morning),Ui.CARD,Ui.LILAC,()->startActivity(ChallengeActivity.intent(this,ChallengeActivity.MORNING))));
     }
 }

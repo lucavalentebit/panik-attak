@@ -10,13 +10,19 @@ import java.util.*;
 final class PuzzleView extends LinearLayout {
     static final int CAMERA_REQUEST=72;
     interface Solved { void accept(String answer); }
+    final long mathAvailableAt;
+    TextView cameraAlternative;
     final Puzzle puzzle; final Solved solved; final Handler handler=new Handler(Looper.getMainLooper());
     final ArrayList<Integer> entered=new ArrayList<>();
     final int[] order; String answer=""; boolean showing,complete; int selected=-1;
     TextView feedback,input; LinearLayout board; final ArrayList<TextView> cells=new ArrayList<>();Runnable onWrong=()->{};
     static final int[] COLORS={0xFFF24C5A,0xFF3989FF,0xFFFFDF36,0xFF23BD79,0xFFAE63E8,0xFFFF932F};
     static final String[] FACES={"😄","🙂","😐","🙁","😢"};
-    PuzzleView(Context c,Puzzle puzzle,Solved solved){super(c);this.puzzle=puzzle;this.solved=solved;order=puzzle.data.clone();setOrientation(VERTICAL);render();}
+    PuzzleView(Context c,Puzzle puzzle,Solved solved){this(c,puzzle,0,solved);}
+    PuzzleView(Context c,Puzzle puzzle,long mathAvailableAt,Solved solved){
+        super(c);this.puzzle=puzzle;this.mathAvailableAt=mathAvailableAt;this.solved=solved;
+        order=puzzle.data.clone();setOrientation(VERTICAL);render();
+    }
     String s(int id){return getContext().getString(id);}
     TextView label(String value){TextView t=Ui.bold(getContext(),value,21,Ui.TEXT);t.setGravity(Gravity.CENTER);addView(t);return t;}
     TextView button(String value,Runnable action){return Ui.button(getContext(),value,Ui.CARD,Ui.TEXT,action);}
@@ -28,11 +34,14 @@ final class PuzzleView extends LinearLayout {
             addView(button("Apri fotocamera",()->{
                 if(!complete)((android.app.Activity)getContext()).startActivityForResult(new Intent(getContext(),ObjectTestActivity.class).putExtra("puzzle",puzzle.encode()),CAMERA_REQUEST);
             }));Ui.space(this,12);
-            addView(button("Alternativa · Matematica difficile",()->{
-                if(complete)return;removeAllViews();
+            cameraAlternative=button(s(R.string.camera_math_alternative),()->{
+                if(complete||System.currentTimeMillis()<mathAvailableAt)return;removeAllViews();
                 addView(Ui.text(getContext(),"Risolvi questa operazione se non puoi usare la fotocamera.",14,Ui.MUTED));Ui.space(this,12);
                 PuzzleView fallback=new PuzzleView(getContext(),puzzle.cameraFallback(),this::submit);fallback.onWrong=()->onWrong.run();addView(fallback);
-            }));return;
+            });
+            addView(cameraAlternative);
+            refreshCameraAlternative();
+            return;
         }
         if(puzzle.type==Puzzle.MATH){label(puzzle.question());Ui.space(this,12);input=label(s(R.string.answer));}
         else label(s(puzzle.type==Puzzle.ODD?R.string.odd_hint:puzzle.type==Puzzle.ORDER?(puzzle.level==0?R.string.order_numbers:R.string.order_faces):R.string.watch));
@@ -54,6 +63,16 @@ final class PuzzleView extends LinearLayout {
             for(int row=0;row<count/3;row++){LinearLayout line=Ui.row(getContext());board.addView(line);for(int col=0;col<3;col++){final int n=row*3+col;TextView b=button(puzzle.type==Puzzle.COLORS?"●":"",()->tap(n));b.setTextSize(38);b.setTextColor(COLORS[n%6]);b.setContentDescription(puzzle.type==Puzzle.COLORS?getResources().getStringArray(R.array.color_names)[n]:getContext().getString(R.string.tile,n+1));addCell(line,b,58);if(puzzle.type==Puzzle.TILES)cells.add(b);}}
             Ui.space(this,10);addView(button(s(R.string.replay),this::play));play();
         }
+    }
+    final Runnable updateCameraAlternative=this::refreshCameraAlternative;
+    void refreshCameraAlternative(){
+        if(cameraAlternative==null)return;
+        handler.removeCallbacks(updateCameraAlternative);
+        long remaining=mathAvailableAt-System.currentTimeMillis();
+        cameraAlternative.setEnabled(remaining<=0);
+        cameraAlternative.setText(remaining<=0?s(R.string.camera_math_alternative):
+                getContext().getString(R.string.camera_math_available,Store.time(mathAvailableAt)));
+        if(remaining>0)handler.postDelayed(updateCameraAlternative,Math.min(remaining,60_000L));
     }
     static final class Symbol extends androidx.appcompat.widget.AppCompatTextView {
         final float angle;
@@ -133,7 +152,7 @@ final class PuzzleView extends LinearLayout {
         if(a!=b)second.animate().translationX(-offset).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         first.animate().translationX(offset).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).withEndAction(()->{settling=false;renderOrder();}).start();
     }
-    void submit(String value){if(complete||settling||dragFrom>=0)return;if(puzzle.accepts(value)){complete=true;handler.removeCallbacksAndMessages(null);feedback.setText(s(R.string.correct));feedback.setTextColor(Ui.LIME);solved.accept(value);}else wrong();}
+    void submit(String value){if(complete||settling||dragFrom>=0)return;if(puzzle.accepts(value)){if(puzzle.type==Puzzle.CAMERA&&!puzzle.solution().equals(value)&&System.currentTimeMillis()<mathAvailableAt)return;complete=true;handler.removeCallbacksAndMessages(null);feedback.setText(s(R.string.correct));feedback.setTextColor(Ui.LIME);solved.accept(value);}else wrong();}
     void cameraResult(Intent result){if(result!=null&&puzzle.cameraResult(result.getStringExtra("puzzle"),result.getStringExtra("answer")))submit(result.getStringExtra("answer"));}
     void wrong(){
         onWrong.run();
@@ -144,6 +163,6 @@ final class PuzzleView extends LinearLayout {
         handler.postDelayed(()->{setBackgroundColor(Ui.BG);feedback.setTextColor(Ui.MUTED);},700);
     }
     void suspend(){handler.removeCallbacksAndMessages(null);if(puzzle.type==Puzzle.ORDER){for(TextView cell:orderCells)cell.animate().cancel();settling=false;dragFrom=-1;selected=-1;renderOrder();}}
-    void resume(){if(!complete&&(puzzle.type==Puzzle.COLORS||puzzle.type==Puzzle.TILES))play();}
+    void resume(){refreshCameraAlternative();if(!complete&&(puzzle.type==Puzzle.COLORS||puzzle.type==Puzzle.TILES))play();}
     @Override protected void onDetachedFromWindow(){suspend();super.onDetachedFromWindow();}
 }

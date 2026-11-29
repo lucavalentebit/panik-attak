@@ -57,6 +57,29 @@ public final class ObjectChallengeSmoke extends Instrumentation {
                 check(Scheduler.dismissCurrent(c,Store.DEFAULT,at,current,ringing.solvedAnswer),"validated solution dismisses current recall");
                 runOnMainSync(ringing::finish);waitForIdleSync();
             }
+            Puzzle live=Puzzle.create(Puzzle.CAMERA,0,"");
+            String mathAnswer=live.cameraFallback().solution();
+            long now=System.currentTimeMillis();
+            AlarmQueue.write(c,Arrays.asList(new AlarmQueue.Entry(Store.DEFAULT,now,now,now+60_000L,
+                    Plan.PANIC,"Panic Mode",false,live.encode())));
+            alarm=(AlarmActivity)startActivitySync(new Intent(c,AlarmActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            AlarmActivity protectedAlarm=alarm;
+            check(!protectedAlarm.puzzleView.cameraAlternative.isEnabled(),"live camera alternative is locked in the UI");
+            check(!Scheduler.dismissCurrent(c,Store.DEFAULT,now,live,mathAnswer),"live camera rejects math in the scheduler");
+            Plan mathPlan=Store.plan(c);
+            mathPlan.puzzleType=Puzzle.MATH;
+            check(!Store.save(c,mathPlan)&&Store.plan(c).puzzleType==Puzzle.CAMERA,
+                    "live camera cannot be replaced in routine settings");
+            Puzzle mathGate=Puzzle.create(Puzzle.MATH,2,"");
+            check(!Scheduler.dismissMorning(c,Store.DEFAULT,now,false,mathGate,mathGate.solution()),
+                    "live camera cannot be stopped by a correct math gate");
+            runOnMainSync(protectedAlarm::finish);waitForIdleSync();
+            AlarmQueue.write(c,Arrays.asList(new AlarmQueue.Entry(Store.DEFAULT,now-120_000L,now-120_000L,now-1,
+                    Plan.PANIC,"Panic Mode",false,live.encode())));
+            check(Scheduler.dismissCurrent(c,Store.DEFAULT,now-120_000L,live,mathAnswer),
+                    "math works after the scheduled end");
+            check(Store.save(c,mathPlan)&&Store.plan(c).puzzleType==Puzzle.MATH,
+                    "routine settings can switch to math after the end");
             out.putString("stream","PASS: "+checks+" camera challenge integration checks (synthetic photo outcomes).\n");code=Activity.RESULT_OK;
         }catch(Throwable error){out.putString("stream","FAIL after "+checks+" checks: "+error+"\n");}
         finally{

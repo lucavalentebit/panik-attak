@@ -87,6 +87,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if((request==AppBackup.CREATE||request==AppBackup.OPEN)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+            if(request==AppBackup.CREATE)saveBackup(data.getData());else readBackup(data.getData());
+        }
         if(request==84&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();int days=exportDays;String id=exportRoutine;long day=exportDate;
             HabitHistory.IO.execute(()->{try{List<HabitStats.Session> sessions=HabitStats.sessions(HabitHistory.events(this));if(days>0)sessions=HabitStats.filter(sessions,LocalDate.ofEpochDay(day),days,id);
@@ -98,6 +101,60 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             if(result==RESULT_OK&&id!=null&&Store.exists(this,id)&&!Store.prefs(this).getBoolean("ringing",false)){openRoutine(id);openEditor(edit);}}
         if(request==82){String id=pendingDelete;pendingDelete=null;if(result==RESULT_OK&&id!=null){Store.delete(this,id);Scheduler.schedule(this);render();}}
     }
+    void chooseBackup(boolean create){
+        if(!create&&!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
+        Intent intent=new Intent(create?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
+        if(create)intent.putExtra(Intent.EXTRA_TITLE,"Panik-Attak-"+LocalDate.now()+".json");
+        try{startActivityForResult(intent,create?AppBackup.CREATE:AppBackup.OPEN);}
+        catch(ActivityNotFoundException|SecurityException missing){backupMessage(R.string.backup_file_error);}
+    }
+
+    private void saveBackup(Uri uri){
+        try{
+            var config=AppBackup.configuration(this);
+            HabitHistory.IO.execute(()->{
+                try{AppBackup.write(this,uri,config);backupMessage(R.string.backup_saved);}
+                catch(Exception error){backupMessage(R.string.backup_file_error);}
+            });
+        }catch(org.json.JSONException error){backupMessage(R.string.backup_file_error);}
+    }
+
+    private void readBackup(Uri uri){
+        HabitHistory.IO.execute(()->{
+            try{
+                var archive=AppBackup.read(this,uri);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    Ui.dialog(this).setTitle(R.string.backup_restore)
+                            .setMessage(getString(R.string.backup_confirm,archive.routines().size(),archive.events().size()))
+                            .setNegativeButton(R.string.cancel,null)
+                            .setPositiveButton(R.string.backup_restore,(dialog,which)->restoreBackup(archive)).show();
+                });
+            }catch(Exception invalid){backupMessage(R.string.backup_invalid);}
+        });
+    }
+
+    private void restoreBackup(AppBackup.Data archive){
+        if(!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
+        try{
+            AppBackup.restoreSettings(this,archive);
+            Scheduler.schedule(this);
+            render();
+        }catch(Exception failure){backupMessage(R.string.backup_file_error);return;}
+        HabitHistory.IO.execute(()->{
+            try{
+                HabitHistory.importEvents(this,archive.events());
+                HabitHistory.maintenance(this);
+                backupMessage(R.string.backup_restored);
+            }catch(RuntimeException failure){backupMessage(R.string.backup_history_error);}
+        });
+    }
+
+    private void backupMessage(int message){
+        runOnUiThread(()->Toast.makeText(this,message,Toast.LENGTH_LONG).show());
+    }
+
     void exportHabits(boolean filtered){
         exportDays=filtered?HabitsPage.days(this):0;exportRoutine=filtered?HabitsPage.routine(this):"";exportDate=LocalDate.now().toEpochDay();
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Panik-Attak-abitudini-"+LocalDate.now()+".csv"),84);}catch(ActivityNotFoundException missing){Toast.makeText(this,"Nessuna app disponibile per salvare il file.",Toast.LENGTH_LONG).show();}
@@ -119,6 +176,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     void activate(String routine){
         if(!Store.exists(this,routine))return;
         if(!ready())return;
+        if(NightRinger.enabled(this)){
+            enableRoutine(routine);
+            Toast.makeText(this,R.string.night_ringer_scheduled,Toast.LENGTH_LONG).show();
+            return;
+        }
         CallRinger.Result result=CallRinger.enable(this);
         if(result==CallRinger.Result.NEED_ACCESS){
             Ui.dialog(this).setTitle("Consenti la gestione della suoneria")
@@ -132,8 +194,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 .setPositiveButton("Apri impostazioni",(d,w)->startActivity(new Intent(result==CallRinger.Result.DND_BLOCKS_CALLS?Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS:Settings.ACTION_SOUND_SETTINGS)))
                 .setNegativeButton("Chiudi",null).show();return;
         }
-        Store.prefs(this).edit().putBoolean(Store.key(routine,"enabled"),true).remove(Store.key(routine,"skip")).apply();Scheduler.schedule(this);render();
+        enableRoutine(routine);
         Toast.makeText(this,"Sequenza attiva · suoneria accesa · Non disturbare invariato",Toast.LENGTH_LONG).show();
+    }
+    private void enableRoutine(String routine){
+        Store.prefs(this).edit().putBoolean(Store.key(routine,"enabled"),true).remove(Store.key(routine,"skip")).apply();
+        Scheduler.schedule(this);render();
     }
     void render(){
         if(shell==null)return;
@@ -198,7 +264,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     String timeAt(int offset){return LocalTime.of(plan.hour,plan.minute).plusMinutes(offset).format(DateTimeFormatter.ofPattern("HH:mm"));}
     String dayLabel(){if(plan.days==127)return "Ogni giorno";if(plan.days==31)return "Lun–Ven";String[] d={"Lun","Mar","Mer","Gio","Ven","Sab","Dom"};ArrayList<String> names=new ArrayList<>();for(int i=0;i<7;i++)if((plan.days&(1<<i))!=0)names.add(d[i]);return String.join(" · ",names);}
     void save(){savePlan();render();}
-    void savePlan(){Store.save(this,plan);Store.prefs(this).edit().remove(Store.key(Store.selected(this),"skip")).apply();Scheduler.schedule(this);}
+    boolean savePlan(){
+        String id=Store.selected(this);
+        if(!Store.save(this,id,plan)){
+            Toast.makeText(this,getString(R.string.camera_math_available,Store.time(CameraGate.deadline(this,id))),Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Store.prefs(this).edit().remove(Store.key(id,"skip")).apply();
+        Scheduler.schedule(this);
+        return true;
+    }
     void editTime(){requestEdit(0);}
     void editDays(){requestEdit(1);}
     void editPhase(int phase){requestEdit(EDIT_PHASE_BASE+phase);}

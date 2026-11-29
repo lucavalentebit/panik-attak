@@ -154,5 +154,6 @@ public final class Plan {
         return earliest;
     }
     public int count() { int n=0;for(int i=0;i<phaseCount();i++)n+=fixed[i]&&phaseLevel(i)!=PANIC?1:(durations[i]+intervals[i]-1)/intervals[i];return n; }
+    long end(long start) { return start + total() * 60_000L; }
     public int total() {return Arrays.stream(durations).sum();}
 }
