@@ -15,6 +15,9 @@ final class CallRinger {
         return Math.max(audio.getStreamVolume(AudioManager.STREAM_RING),
                 (int)Math.ceil(audio.getStreamMaxVolume(AudioManager.STREAM_RING)*0.6));
     }
+    static boolean audible(AudioManager audio) {
+        return audio.getStreamVolume(AudioManager.STREAM_RING)>0 && !audio.isStreamMute(AudioManager.STREAM_RING);
+    }
     static Result enable(Context c) {
         AudioManager audio=c.getSystemService(AudioManager.class);
         NotificationManager notifications=c.getSystemService(NotificationManager.class);
@@ -31,6 +34,6 @@ final class CallRinger {
             audio.setStreamVolume(AudioManager.STREAM_RING,target,AudioManager.FLAG_ALLOW_RINGER_MODES);
         }catch(SecurityException e){return Result.NEED_ACCESS;}
         if(notifications.getCurrentInterruptionFilter()!=filter||!before.equals(policy(notifications)))return Result.UNSUPPORTED;
-        return audio.getStreamVolume(AudioManager.STREAM_RING)>0&&!audio.isStreamMute(AudioManager.STREAM_RING)?Result.READY:Result.UNSUPPORTED;
+        return audible(audio)?Result.READY:Result.UNSUPPORTED;
     }
 }

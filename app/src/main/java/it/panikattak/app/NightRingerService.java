@@ -8,17 +8,25 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.ContentObserver;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
+import android.provider.Settings;
 
 public final class NightRingerService extends Service {
     private static final String CHANNEL = "night_ringer";
     private static NightRingerService observing;
     private long started;
-    private boolean stayedQuiet, registered;
+    private boolean stayedQuiet, registered, watchingSetting;
+    private final ContentObserver ringerSetting = new ContentObserver(new Handler(android.os.Looper.getMainLooper())) {
+        @Override public void onChange(boolean selfChange) {
+            stayedQuiet &= NightRinger.isQuiet(NightRingerService.this);
+        }
+    };
     private final BroadcastReceiver changes = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
             int mode = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL);
@@ -37,7 +45,7 @@ public final class NightRingerService extends Service {
             startForeground(101, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_alarm)
                     .setContentTitle(getString(R.string.night_ringer_monitoring)).setOngoing(true).build());
             started = SystemClock.elapsedRealtime();
-            stayedQuiet = NightRinger.quiet(getSystemService(AudioManager.class).getRingerMode());
+            stayedQuiet = NightRinger.isQuiet(this);
             if (!stayedQuiet) {
                 NightRinger.status(this, "not_quiet");
                 stopSelf();
@@ -47,6 +55,8 @@ public final class NightRingerService extends Service {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(changes, filter);
             registered = true;
+            getContentResolver().registerContentObserver(Settings.Global.getUriFor(Settings.Global.MODE_RINGER), false, ringerSetting);
+            watchingSetting = true;
             observing = this;
             NightRinger.scheduleCheck(this, started);
         } catch (RuntimeException error) {
@@ -72,6 +82,7 @@ public final class NightRingerService extends Service {
 
     @Override public void onDestroy() {
         if (registered) unregisterReceiver(changes);
+        if (watchingSetting) getContentResolver().unregisterContentObserver(ringerSetting);
         if (observing == this) observing = null;
         super.onDestroy();
     }

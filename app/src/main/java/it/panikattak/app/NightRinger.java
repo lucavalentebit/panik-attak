@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -23,7 +24,7 @@ final class NightRinger {
     static final String WATCH = "night.watch", CHECK = "night.check", RESTORE = "night.restore";
     private static final String TARGET = "night.target", MODE = "night.mode", VOLUME = "night.volume";
     private static final String FILTER = "night.filter", UNTIL = "night.until", STATUS = "night.status";
-    private static final String RUNS = "night.runs";
+    private static final String RUNS = "night.runs", ACTIVE_MODE = "night.activeMode";
     private static final long WINDOW = 20 * 60_000L, MAX_OBSERVATION_DELAY = 10 * 60_000L;
     private static final LocalTime OBSERVATION_START = LocalTime.of(3, 40);
 
@@ -41,6 +42,20 @@ final class NightRinger {
 
     static boolean quiet(int mode) {
         return mode == AudioManager.RINGER_MODE_SILENT || mode == AudioManager.RINGER_MODE_VIBRATE;
+    }
+
+    static int mode(Context c) {
+        int reported = c.getSystemService(AudioManager.class).getRingerMode();
+        // Priority DND can mask vibration as silent in the public AudioManager mode.
+        if (reported == AudioManager.RINGER_MODE_SILENT && Settings.Global.getInt(c.getContentResolver(),
+                Settings.Global.MODE_RINGER, reported) == AudioManager.RINGER_MODE_VIBRATE) {
+            return AudioManager.RINGER_MODE_VIBRATE;
+        }
+        return reported;
+    }
+
+    static boolean isQuiet(Context c) {
+        return quiet(mode(c)) && !CallRinger.audible(c.getSystemService(AudioManager.class));
     }
 
     static long nextObservation(long now, ZoneId zone) {
@@ -179,9 +194,9 @@ final class NightRinger {
         }
         var audio = c.getSystemService(AudioManager.class);
         var notifications = c.getSystemService(NotificationManager.class);
-        int mode = audio.getRingerMode();
+        int mode = mode(c);
         int filter = notifications.getCurrentInterruptionFilter();
-        if (!quiet(mode)) {
+        if (!quiet(mode) || CallRinger.audible(audio)) {
             status(c, "not_quiet");
             return;
         }
@@ -203,9 +218,9 @@ final class NightRinger {
         try {
             scheduleRestore(c, until);
             var result = CallRinger.enable(c);
-            boolean audible = audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
-                    && audio.getStreamVolume(AudioManager.STREAM_RING) > 0;
-            if (audible) prefs.edit().putInt(VOLUME, audio.getStreamVolume(AudioManager.STREAM_RING)).commit();
+            boolean audible = CallRinger.audible(audio);
+            if (audible) prefs.edit().putInt(VOLUME, audio.getStreamVolume(AudioManager.STREAM_RING))
+                    .putInt(ACTIVE_MODE, audio.getRingerMode()).commit();
             if (result == CallRinger.Result.READY && audible) status(c, "active");
             else {
                 restore(c);
@@ -224,12 +239,21 @@ final class NightRinger {
         var audio = c.getSystemService(AudioManager.class);
         var notifications = c.getSystemService(NotificationManager.class);
         try {
-            if (audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
+            int reported = audio.getRingerMode();
+            int filter = prefs.getInt(FILTER, -1);
+            if (reported == prefs.getInt(ACTIVE_MODE, reported) && CallRinger.audible(audio)
                     && audio.getStreamVolume(AudioManager.STREAM_RING) == prefs.getInt(VOLUME, -1)
-                    && notifications.getCurrentInterruptionFilter() == prefs.getInt(FILTER, -1)) {
-                audio.setRingerMode(prefs.getInt(MODE, AudioManager.RINGER_MODE_SILENT));
-                status(c, audio.getRingerMode() == prefs.getInt(MODE, -1)
-                        && notifications.getCurrentInterruptionFilter() == prefs.getInt(FILTER, -1)
+                    && notifications.getCurrentInterruptionFilter() == filter) {
+                int original = prefs.getInt(MODE, AudioManager.RINGER_MODE_SILENT);
+                if (original == AudioManager.RINGER_MODE_VIBRATE) {
+                    // setRingerMode(VIBRATE) may disable priority DND on Android.
+                    audio.setStreamVolume(AudioManager.STREAM_RING, 0, AudioManager.FLAG_ALLOW_RINGER_MODES);
+                } else {
+                    audio.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+                    // On Android that already reports SILENT under DND, the mode setter can be a no-op.
+                    if (CallRinger.audible(audio)) audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0);
+                }
+                status(c, !CallRinger.audible(audio) && notifications.getCurrentInterruptionFilter() == filter
                         ? "restored" : "unavailable");
             } else {
                 status(c, "changed");
@@ -238,7 +262,7 @@ final class NightRinger {
             status(c, "unavailable");
             Log.w("PanikAttak", "Cannot restore previous ringer mode", error);
         } finally {
-            prefs.edit().remove(MODE).remove(VOLUME).remove(FILTER).remove(UNTIL).remove(RUNS).commit();
+            prefs.edit().remove(MODE).remove(VOLUME).remove(FILTER).remove(UNTIL).remove(RUNS).remove(ACTIVE_MODE).commit();
             c.getSystemService(AlarmManager.class).cancel(pending(c, RESTORE));
         }
     }
