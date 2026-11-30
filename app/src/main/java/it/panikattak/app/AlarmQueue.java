@@ -18,18 +18,31 @@ final class AlarmQueue {
             this.routine=routine;this.at=at;this.start=start;this.end=end;this.phase=phase;this.phaseName=phaseName;
             this.test=test;this.puzzle=puzzle;
         }
-        JSONObject json() throws JSONException{return new JSONObject().put("routine",routine).put("at",at).put("start",start).put("end",end).put("phase",phase).put("phaseName",phaseName).put("test",test).put("puzzle",puzzle);}
+        JSONObject json() throws JSONException{return new JSONObject().put("routine",routine).put("at",at).put("start",start).put("end",end).put("phase",phase).put("test",test).put("puzzle",puzzle);}
     }
     static String legacyName(int phase){
         return Plan.NAMES[Math.max(0,Math.min(Plan.NAMES.length-1,phase))];
     }
     static String activePhaseName(Context c,int phase){
-        return Store.prefs(c).getString("activePhaseName",legacyName(phase));
+        var prefs=Store.prefs(c);
+        return displayPhase(c,Store.activeRoutine(c),prefs.getLong("activeStart",0),
+                prefs.getLong("activeAt",0),phase,prefs.getBoolean("activeTest",false));
+    }
+    static String displayPhase(Context c,String routine,long start,long at,int phase,boolean test){
+        if(!HabitHistory.unlocked(c)||test||start<=0)return legacyName(phase);
+        Plan plan=Store.plan(c,routine);
+        return plan.phaseName(plan.phaseAt(start,at));
+    }
+    static void scrubLabels(Context c,android.content.SharedPreferences.Editor edit){
+        JSONArray array=new JSONArray();
+        try{for(var entry:read(c))array.put(entry.json());}catch(JSONException invalid){throw new IllegalStateException(invalid);}
+        if(array.length()>0)edit.putString("ringQueue",array.toString());
+        edit.remove("activePhaseName");
     }
     static List<Entry> read(Context c){
         var prefs=Store.prefs(c);ArrayList<Entry> entries=new ArrayList<>();
         if(!prefs.getBoolean("ringing",false))return entries;
-        try{JSONArray array=new JSONArray(prefs.getString("ringQueue","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);entries.add(new Entry(o.getString("routine"),o.getLong("at"),o.getLong("start"),o.optLong("end"),o.getInt("phase"),o.optString("phaseName",legacyName(o.getInt("phase"))),o.getBoolean("test"),o.getString("puzzle")));}}catch(JSONException e){throw new IllegalStateException("Cannot read pending alarms",e);}
+        try{JSONArray array=new JSONArray(prefs.getString("ringQueue","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);entries.add(new Entry(o.getString("routine"),o.getLong("at"),o.getLong("start"),o.optLong("end"),o.getInt("phase"),displayPhase(c,o.getString("routine"),o.getLong("start"),o.getLong("at"),o.getInt("phase"),o.getBoolean("test")),o.getBoolean("test"),o.getString("puzzle")));}}catch(JSONException e){throw new IllegalStateException("Cannot read pending alarms",e);}
         if(entries.isEmpty())entries.add(new Entry(Store.activeRoutine(c),prefs.getLong("activeAt",0),prefs.getLong("activeStart",0),prefs.getInt("activePhase",0),activePhaseName(c,prefs.getInt("activePhase",0)),prefs.getBoolean("activeTest",false),Store.activePuzzle(c).encode()));
         return entries;
     }
@@ -37,7 +50,7 @@ final class AlarmQueue {
     static void write(Context c,List<Entry> entries){
         JSONArray array=new JSONArray();try{for(Entry e:entries)array.put(e.json());}catch(JSONException e){throw new IllegalStateException(e);}
         var edit=Store.prefs(c).edit().putString("ringQueue",array.toString()).putBoolean("ringing",!entries.isEmpty());
-        if(!entries.isEmpty()){Entry e=entries.get(0);edit.putString("activeRoutine",e.routine).putLong("activeAt",e.at).putLong("activeStart",e.start).putInt("activePhase",e.phase).putString("activePhaseName",e.phaseName).putBoolean("activeTest",e.test).putString("activePuzzle",e.puzzle);}
+        if(!entries.isEmpty()){Entry e=entries.get(0);edit.putString("activeRoutine",e.routine).putLong("activeAt",e.at).putLong("activeStart",e.start).putInt("activePhase",e.phase).putBoolean("activeTest",e.test).putString("activePuzzle",e.puzzle);}
         edit.commit();
     }
     static void offer(Context c,String id,long at,long start,int phase,boolean test){

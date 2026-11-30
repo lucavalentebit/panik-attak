@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <include domain="device_sharedpref" path="panik.xml" />
-    <include domain="database" path="habits.db" />
+    <include domain="file" path="android-backup.json" />
 </full-backup-content>

@@ -1,8 +1,6 @@
 package it.panikattak.app;
 
-import android.Manifest;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.util.Log;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -14,6 +12,15 @@ final class WakeAdaptation {
     static final String ENABLED = "settings.adaptiveWake";
     static final String CACHE = "adaptiveWake.cache";
     private static final AtomicBoolean pending = new AtomicBoolean();
+
+    static android.content.SharedPreferences cache(Context c) {
+        return c.getApplicationContext().getSharedPreferences("wake-adaptation",Context.MODE_PRIVATE);
+    }
+
+    static void invalidate(Context c) {
+        Store.prefs(c).edit().remove(CACHE).apply();
+        if(HabitHistory.unlocked(c))cache(c).edit().remove(CACHE).apply();
+    }
 
     static boolean enabled(Context c) {
         return Store.prefs(c).getBoolean(ENABLED, false);
@@ -48,21 +55,20 @@ final class WakeAdaptation {
             }
             synchronized (HabitHistory.class) {
                 if (revision == HabitHistory.adaptationRevision && enabled(c) && HabitHistory.enabled(c)) {
-                    Store.prefs(c).edit().putString(CACHE, cache.toString()).apply();
+                    cache(c).edit().putString(CACHE, cache.toString()).apply();
                 }
             }
         } catch (Exception e) {
-            Store.prefs(c).edit().remove(CACHE).apply();
-            Log.w("PanikAttak", "Cannot update wake adaptation", e);
+            invalidate(c);
+            Log.w("PanikAttak", "Cannot update wake adaptation");
         }
     }
 
     static boolean shouldUseCamera(Context c, String routine, long at) {
-        if (!enabled(c) || !HabitHistory.enabled(c)
-                || c.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-                || !c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) return false;
+        if (!HabitHistory.unlocked(c) || !enabled(c) || !HabitHistory.enabled(c)
+                || !CameraGate.available(c)) return false;
         try {
-            var cache = new JSONObject(Store.prefs(c).getString(CACHE, "{}"));
+            var cache = new JSONObject(cache(c).getString(CACHE, "{}"));
             ZoneId zone = ZoneId.systemDefault();
             if (!zone.getId().equals(cache.optString("zone"))) return false;
             var date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate();

@@ -23,6 +23,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     static final int ADD_INTERVAL=8, MANAGE_STATES=9, EDIT_PHASE_BASE=100;
     int exportDays=0;String exportRoutine="";long exportDate;
     AppShell shell;
+    private static final java.util.concurrent.atomic.AtomicBoolean restoringBackup=new java.util.concurrent.atomic.AtomicBoolean();
+    private static final int CONFIG_CAMERA=89;
+    private Runnable afterCameraPermission;
     androidx.activity.OnBackPressedCallback navigationBack;
     final BroadcastReceiver pageUpdates=new BroadcastReceiver(){@Override public void onReceive(Context context,Intent intent){if(visible&&destination==TODAY)render();}};
     boolean watchingUpdates;
@@ -42,7 +45,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     @Override protected void onPause(){visible=false;countdownHandler.removeCallbacks(countdownTick);countdownHandler.removeCallbacks(todayRefresh);if(watchingUpdates){unregisterReceiver(pageUpdates);watchingUpdates=false;}super.onPause();}
     Plan plan; int pendingEdit=-1;String pendingRoutine,pendingDelete;
     @Override public void onCreate(Bundle b){super.onCreate(b);
-        HabitHistory.initialize(this);
+        PrivateLabels.migrate(this);
+        HabitHistory.preparePreferences(this);
         if(b!=null){destination=b.getInt("page",TODAY);settingsReturn=b.getInt("settingsReturn",TODAY);detailRoutine=b.getString("detailRoutine");routinePhase=Math.max(0,b.getInt("routinePhase"));exportDays=b.getInt("exportDays",0);exportRoutine=b.getString("exportRoutine","");exportDate=b.getLong("exportDate",LocalDate.now().toEpochDay());}
         shell=new AppShell(this,b==null?null:b.getBundle("pageScroll"));
         navigationBack=new androidx.activity.OnBackPressedCallback(destination!=TODAY){@Override public void handleOnBackPressed(){goBack();}};
@@ -56,7 +60,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     void handleNavigationIntent(Intent intent){if(intent.getBooleanExtra(OPEN_TODAY,false)){destination=TODAY;intent.removeExtra(OPEN_TODAY);}SequenceStatus.openFromNotification(this,intent);}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleNavigationIntent(intent);if(!Store.prefs(this).getBoolean("ringing",false))render();}
     @Override protected void onSaveInstanceState(Bundle out){shell.remember();out.putInt("page",destination);out.putInt("settingsReturn",settingsReturn);out.putString("detailRoutine",detailRoutine);out.putInt("routinePhase",routinePhase);out.putBundle("pageScroll",shell.positions);out.putInt("pendingEdit",pendingEdit);out.putString("pendingRoutine",pendingRoutine);out.putString("pendingDelete",pendingDelete);out.putInt("exportDays",exportDays);out.putString("exportRoutine",exportRoutine);out.putLong("exportDate",exportDate);super.onSaveInstanceState(out);}
-    void navigate(int page){if(page<TODAY||page>HABITS)return;destination=page;render();}
+    void navigate(int page){if(page<TODAY||page>HABITS||getSystemService(KeyguardManager.class).isDeviceLocked())return;destination=page;render();}
     void openRoutine(String id){openRoutine(id,Objects.equals(id,detailRoutine)?routinePhase:0);}
     void openRoutine(String id,int phase){
         if(!Store.exists(this,id))return;
@@ -88,9 +92,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if((request==AppBackup.CREATE||request==AppBackup.OPEN)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            if(request==AppBackup.CREATE)saveBackup(data.getData());else readBackup(data.getData());
+            if(request==AppBackup.CREATE)exportBackup(data.getData());else readBackup(data.getData());
         }
-        if(request==84&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+        if(request==84&&unlockedScreen()&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();int days=exportDays;String id=exportRoutine;long day=exportDate;
             HabitHistory.IO.execute(()->{try{List<HabitStats.Session> sessions=HabitStats.sessions(HabitHistory.events(this));if(days>0)sessions=HabitStats.filter(sessions,LocalDate.ofEpochDay(day),days,id);
                 try(java.io.OutputStream output=getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new java.io.IOException("No output stream");output.write(HabitStats.csv(sessions).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -101,53 +105,191 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             if(result==RESULT_OK&&id!=null&&Store.exists(this,id)&&!Store.prefs(this).getBoolean("ringing",false)){openRoutine(id);openEditor(edit);}}
         if(request==82){String id=pendingDelete;pendingDelete=null;if(result==RESULT_OK&&id!=null){Store.delete(this,id);Scheduler.schedule(this);render();}}
     }
+    private boolean unlockedScreen(){
+        return !getSystemService(KeyguardManager.class).isDeviceLocked();
+    }
+
     void chooseBackup(boolean create){
+        if(!unlockedScreen())return;
         if(!create&&!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
         Intent intent=new Intent(create?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
-        if(create)intent.putExtra(Intent.EXTRA_TITLE,"Panik-Attak-"+LocalDate.now()+".json");
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(create?"application/octet-stream":"*/*");
+        if(create)intent.putExtra(Intent.EXTRA_TITLE,"Panik-Attak-"+LocalDate.now()+".panik");
         try{startActivityForResult(intent,create?AppBackup.CREATE:AppBackup.OPEN);}
         catch(ActivityNotFoundException|SecurityException missing){backupMessage(R.string.backup_file_error);}
     }
 
-    private void saveBackup(Uri uri){
-        try{
-            var config=AppBackup.configuration(this);
-            HabitHistory.IO.execute(()->{
-                try{AppBackup.write(this,uri,config);backupMessage(R.string.backup_saved);}
-                catch(Exception error){backupMessage(R.string.backup_file_error);}
-            });
-        }catch(org.json.JSONException error){backupMessage(R.string.backup_file_error);}
+    private EditText phraseField(String hint){
+        var field=new EditText(this);
+        field.setHint(hint);
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(BackupCipher.MAX_PHRASE)});
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return field;
     }
 
-    private void readBackup(Uri uri){
-        HabitHistory.IO.execute(()->{
+    private char[] characters(EditText field){
+        var value=field.getText();
+        char[] result=new char[value.length()];
+        value.getChars(0,value.length(),result,0);
+        return result;
+    }
+
+    private static boolean hasPhraseContent(char[] phrase){
+        for(char letter:phrase)if(!Character.isWhitespace(letter))return true;
+        return false;
+    }
+
+    private boolean canShowBackup(){
+        return !isFinishing()&&!isDestroyed()&&unlockedScreen();
+    }
+
+    private void exportBackup(Uri uri){
+        if(!canShowBackup())return;
+        LinearLayout fields=backupFields();
+        EditText phrase=phraseField("Frase segreta"), repeat=phraseField("Ripeti la frase");
+        CheckBox history=new CheckBox(this);
+        history.setText("Includi lo storico dei risvegli");
+        fields.addView(Ui.text(this,"Usa almeno 16 caratteri. Ti servirà la stessa frase per recuperare la copia.",15,Ui.TEXT));
+        fields.addView(phrase);fields.addView(repeat);fields.addView(history);
+        AlertDialog dialog=Ui.dialog(this).setTitle("Proteggi il backup").setView(fields)
+                .setNegativeButton(R.string.cancel,null).setPositiveButton("Salva copia cifrata",null).create();
+        dialog.show();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d->{phrase.getText().clear();repeat.getText().clear();});
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!unlockedScreen()){dialog.dismiss();return;}
+            char[] secret=characters(phrase), confirmation=characters(repeat);
+            boolean valid=secret.length>=16&&Arrays.equals(secret,confirmation)&&hasPhraseContent(secret);
+            Arrays.fill(confirmation,'\0');
+            if(!valid){Arrays.fill(secret,'\0');repeat.setError("Usa due frasi uguali di almeno 16 caratteri");return;}
+            boolean include=history.isChecked();
             try{
-                var archive=AppBackup.read(this,uri);
-                runOnUiThread(()->{
-                    if(isFinishing()||isDestroyed())return;
-                    Ui.dialog(this).setTitle(R.string.backup_restore)
-                            .setMessage(getString(R.string.backup_confirm,archive.routines().size(),archive.events().size()))
-                            .setNegativeButton(R.string.cancel,null)
-                            .setPositiveButton(R.string.backup_restore,(dialog,which)->restoreBackup(archive)).show();
+                var config=AppBackup.configuration(this);
+                dialog.dismiss();
+                backupWorker.execute(()->{
+                    try{AppBackup.write(this,uri,config,include,secret);backupMessage(R.string.backup_saved);}
+                    catch(Exception error){backupMessage(R.string.backup_file_error);}
+                    finally{Arrays.fill(secret,'\0');}
                 });
-            }catch(Exception invalid){backupMessage(R.string.backup_invalid);}
+            }catch(org.json.JSONException error){Arrays.fill(secret,'\0');backupMessage(R.string.backup_file_error);}
         });
     }
 
-    private void restoreBackup(AppBackup.Data archive){
-        if(!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
-        try{
-            AppBackup.restoreSettings(this,archive);
-            Scheduler.schedule(this);
-            render();
-        }catch(Exception failure){backupMessage(R.string.backup_file_error);return;}
+    private LinearLayout backupFields(){
+        LinearLayout fields=Ui.column(this);
+        fields.setPadding(Ui.dp(this,24),Ui.dp(this,12),Ui.dp(this,24),0);
+        return fields;
+    }
+
+    private static final java.util.concurrent.ExecutorService backupWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void readBackup(Uri uri){
+        if(!canShowBackup())return;
+        backupWorker.execute(()->{
+            try{
+                byte[] bytes=AppBackup.readDocument(this,uri);
+                runOnUiThread(()->{
+                    if(!canShowBackup()){Arrays.fill(bytes,(byte)0);return;}
+                    if(BackupCipher.encrypted(bytes))askBackupPhrase(bytes);
+                    else{
+                        AlertDialog dialog=Ui.dialog(this).setTitle("Copia in chiaro")
+                                .setMessage("Questo file usa il vecchio formato. Aprilo solo se ne conosci la provenienza.")
+                                .setNegativeButton(R.string.cancel,null)
+                                .setPositiveButton("Apri copia precedente",(d,w)->decodeBackup(bytes,new char[0],true)).create();
+                        dialog.setOnCancelListener(d->Arrays.fill(bytes,(byte)0));
+                        dialog.show();
+                    }
+                });
+            }catch(Exception failure){backupMessage(R.string.backup_invalid);}
+        });
+    }
+
+    private void askBackupPhrase(byte[] bytes){
+        EditText phrase=phraseField("Frase segreta del backup");
+        LinearLayout fields=backupFields();
+        fields.addView(phrase);
+        var dialog=Ui.dialog(this).setTitle("Apri backup cifrato").setView(fields)
+                .setNegativeButton(R.string.cancel,null)
+                .setPositiveButton("Apri",(d,w)->decodeBackup(bytes,characters(phrase),false)).create();
+        dialog.setOnDismissListener(d->phrase.getText().clear());
+        dialog.show();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private void decodeBackup(byte[] bytes,char[] phrase,boolean legacy){
+        if(!unlockedScreen()){Arrays.fill(phrase,'\0');Arrays.fill(bytes,(byte)0);return;}
+        backupWorker.execute(()->{
+            try{
+                var archive=AppBackup.read(bytes,phrase,legacy);
+                runOnUiThread(()->{if(canShowBackup())confirmRestore(archive);});
+            }catch(Exception failure){
+                backupMessage(legacy?R.string.backup_invalid:R.string.backup_auth_failed);
+            }finally{
+                Arrays.fill(bytes,(byte)0);Arrays.fill(phrase,'\0');
+            }
+        });
+    }
+
+    private void confirmRestore(AppBackup.Data archive){
+        LinearLayout fields=backupFields();
+        StringBuilder summary=new StringBuilder(getString(R.string.backup_confirm,archive.routines().size()));
+        int enabled=0,cameraPaused=0;
+        for(var routine:archive.routines()){
+            if(!AppBackup.canArm(this,routine)){
+                if(routine.enabled())cameraPaused++;
+                continue;
+            }
+            if(enabled<6)summary.append("\n").append(routine.identity().name).append(" · ")
+                    .append(formatMinutes(routine.plan().hour*60+routine.plan().minute));
+            enabled++;
+        }
+        if(enabled==0)summary.append("\nNessuna sveglia sarà attivata.");
+        if(enabled>6)summary.append("\nAltre sveglie attive: ").append(enabled-6);
+        if(cameraPaused>0)summary.append("\nRoutine fotografiche in pausa: ").append(cameraPaused)
+                .append(". Controlla il permesso fotocamera prima di riattivarle.");
+        fields.addView(Ui.text(this,summary.toString(),15,Ui.TEXT));
+        CheckBox include=new CheckBox(this);
+        include.setText(getString(R.string.backup_include_history,archive.events().size()));
+        if(!archive.events().isEmpty())fields.addView(include);
+        Ui.dialog(this).setTitle(R.string.backup_restore).setView(fields)
+                .setNegativeButton(R.string.cancel,null)
+                .setPositiveButton(R.string.backup_restore,(dialog,which)->restoreBackup(archive,include.isChecked())).show();
+    }
+
+    private void restoreBackup(AppBackup.Data archive,boolean history){
+        if(!AppBackup.canRestore(this)||!restoringBackup.compareAndSet(false,true)){
+            backupMessage(R.string.backup_busy);
+            return;
+        }
+        Context app=getApplicationContext();
         HabitHistory.IO.execute(()->{
             try{
-                HabitHistory.importEvents(this,archive.events());
-                HabitHistory.maintenance(this);
-                backupMessage(R.string.backup_restored);
-            }catch(RuntimeException failure){backupMessage(R.string.backup_history_error);}
+                var prepared=AppBackup.prepare(app,archive,history,false);
+                runOnUiThread(()->{
+                    try{
+                        if(!canShowBackup())throw new java.io.IOException("Restore activity unavailable");
+                        AppBackup.apply(app,prepared);
+                        HabitHistory.maintenance(app);
+                        if(destination==DETAIL)destination=ROUTINES;
+                        render();
+                        backupMessage(R.string.backup_restored);
+                        restoringBackup.set(false);
+                    }catch(Exception failure){
+                        HabitHistory.IO.execute(()->{
+                            try{AppBackup.discard(app,prepared);}
+                            finally{restoringBackup.set(false);}
+                        });
+                        backupMessage(R.string.backup_file_error);
+                    }
+                });
+            }catch(Exception failure){
+                restoringBackup.set(false);
+                backupMessage(R.string.backup_file_error);
+            }
         });
     }
 
@@ -156,11 +298,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     void exportHabits(boolean filtered){
+        if(!unlockedScreen())return;
+        Ui.dialog(this).setTitle("Esporta CSV")
+                .setMessage("Chi ha il file può leggere lo storico. Il servizio della cartella scelta potrebbe sincronizzarlo.")
+                .setNegativeButton(R.string.cancel,null).setPositiveButton("Scegli cartella",(d,w)->chooseCsv(filtered)).show();
+    }
+
+    private void chooseCsv(boolean filtered){
         exportDays=filtered?HabitsPage.days(this):0;exportRoutine=filtered?HabitsPage.routine(this):"";exportDate=LocalDate.now().toEpochDay();
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Panik-Attak-abitudini-"+LocalDate.now()+".csv"),84);}catch(ActivityNotFoundException missing){Toast.makeText(this,"Nessuna app disponibile per salvare il file.",Toast.LENGTH_LONG).show();}
     }
     @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override public void onResume(){super.onResume();visible=true;
+        AppBackup.recoverSchedule(this);
         HabitHistory.maintenance(this);
         if(!watchingUpdates){
             IntentFilter filter=new IntentFilter("it.panikattak.REFRESH");
@@ -175,6 +325,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     void activate(){activate(Store.selected(this));}
     void activate(String routine){
         if(!Store.exists(this,routine))return;
+        if(CameraGate.usesCamera(Store.plan(this,routine))&&!readyCamera(()->activate(routine)))return;
         if(!ready())return;
         if(NightRinger.enabled(this)){
             enableRoutine(routine);
@@ -263,9 +414,43 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
     String timeAt(int offset){return LocalTime.of(plan.hour,plan.minute).plusMinutes(offset).format(DateTimeFormatter.ofPattern("HH:mm"));}
     String dayLabel(){if(plan.days==127)return "Ogni giorno";if(plan.days==31)return "Lun–Ven";String[] d={"Lun","Mar","Mer","Gio","Ven","Sab","Dom"};ArrayList<String> names=new ArrayList<>();for(int i=0;i<7;i++)if((plan.days&(1<<i))!=0)names.add(d[i]);return String.join(" · ",names);}
+    private boolean readyCamera(Runnable action){
+        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)){
+            Toast.makeText(this,"Questo dispositivo non ha una fotocamera disponibile.",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)return true;
+        Ui.dialog(this).setTitle("Fotocamera per la prova")
+                .setMessage("La prova usa la fotocamera mentre è aperta. Le immagini vengono elaborate qui e scartate.")
+                .setNegativeButton(R.string.cancel,null)
+                .setPositiveButton("Consenti",(d,w)->{
+                    afterCameraPermission=action;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA},CONFIG_CAMERA);
+                }).setNeutralButton("Impostazioni",(d,w)->SettingsPage.open(this,new Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).show();
+        return false;
+    }
+
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(request,permissions,grants);
+        if(request!=CONFIG_CAMERA)return;
+        Runnable action=afterCameraPermission;
+        afterCameraPermission=null;
+        if(action!=null&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)action.run();
+    }
+
     void save(){savePlan();render();}
     boolean savePlan(){
         String id=Store.selected(this);
+        if(CameraGate.introducesCamera(Store.plan(this,id),plan)){
+            final Plan candidate=plan;
+            if(!readyCamera(()->{
+                if(Store.selected(this).equals(id)){
+                    plan=candidate;
+                    save();
+                }
+            }))return false;
+        }
         if(!Store.save(this,id,plan)){
             Toast.makeText(this,getString(R.string.camera_math_available,Store.time(CameraGate.deadline(this,id))),Toast.LENGTH_LONG).show();
             return false;

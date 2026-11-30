@@ -69,6 +69,8 @@ final class NightRinger {
                 PendingIntent.FLAG_IMMUTABLE);
     }
 
+    static boolean holdingPreviousMode(Context c){return Store.prefs(c).contains(MODE);}
+
     static void schedule(Context c) {
         try {
             var manager = c.getSystemService(AlarmManager.class);

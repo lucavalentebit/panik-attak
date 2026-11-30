@@ -48,6 +48,7 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
     private Runnable previewTimeout,focusTimeout,captureTimeout;
 
     @Override public void onCreate(Bundle state){super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         String encoded=getIntent().getStringExtra("puzzle");
         if(encoded!=null){
             try{puzzle=Puzzle.decode(encoded);if(puzzle.type!=Puzzle.CAMERA||puzzle.data.length!=5||puzzle.data[0]<0||puzzle.data[0]>=3)throw new IllegalArgumentException("Invalid camera puzzle");}
@@ -80,7 +81,12 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
     }
     @Override protected void onSaveInstanceState(Bundle state){state.putBoolean("lightEnabled",lightEnabled);if(target!=null)state.putString("cutleryTarget",target.name());super.onSaveInstanceState(state);}
     @Override protected void onResume(){super.onResume();resumed=true;startCamera();}
-    @Override protected void onPause(){resumed=false;releaseCamera();if(!analyzing)busy=false;super.onPause();}
+    @Override protected void onPause(){resumed=false;
+        captureId++;
+        releaseCamera();
+        clearPhoto();
+        if(!analyzing)busy=false;
+        super.onPause();}
     @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);worker.execute(()->{if(detector!=null)detector.close();});worker.shutdown();super.onDestroy();}
     @Override public void onSurfaceTextureAvailable(SurfaceTexture texture,int width,int height){startCamera();}
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture,int width,int height){fitPreview();}
@@ -170,7 +176,9 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);
         if(request!=CAMERA_REQUEST)return;permissionPending=false;
         if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)startCamera();
-        else{status.setText("Consenti l’accesso alla fotocamera per fare la prova.");shoot.setText("Consenti fotocamera");shoot.setEnabled(true);}
+        else{status.setText("Consenti l’accesso alla fotocamera per fare la prova.");
+            shoot.setText(shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)?"Consenti fotocamera":"Apri impostazioni fotocamera");
+            shoot.setEnabled(true);}
     }
     private void releaseCamera(){
         previewReady=false;
@@ -191,6 +199,12 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
         busy=false;releaseCamera();status.setText(message);shoot.setText("Riprova fotocamera");shoot.setEnabled(true);
     }
     private void capture(){
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED
+                &&"Apri impostazioni fotocamera".contentEquals(shoot.getText())){
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package",getPackageName(),null)));
+            return;
+        }
         if(busy)return;
         if(photo.getVisibility()==View.VISIBLE){
             if(challengePassed&&puzzle==null){target=ObjectRecognition.nextTarget(random,target);targetPrompt.setText(target.prompt());}
@@ -223,6 +237,7 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
     private void analyze(byte[] bytes){
         ObjectRecognition.Cutlery requested=target;
         // Decode, rotate and infer off the UI thread; retain enough detail for thin cutlery.
+        int frame=captureId;
         worker.execute(()->{
             Bitmap bitmap=null;ObjectRecognition.Result outcome;
             try{
@@ -245,10 +260,15 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
                 if(!rotation.isIdentity()){Bitmap rotated=Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),rotation,true);if(rotated!=bitmap)bitmap.recycle();bitmap=rotated;}
                 if(detector==null)detector=new ObjectDetector(this);outcome=detector.detect(bitmap,requested);
             }catch(Exception error){outcome=new ObjectRecognition.Result(false,"Riconoscimento non riuscito. Scatta un’altra foto della posata richiesta.");}
+            java.util.Arrays.fill(bytes,(byte)0);
             Bitmap photograph=bitmap;ObjectRecognition.Result evaluation=outcome;
             runOnUiThread(()->{
-                if(isDestroyed()||isFinishing()){if(photograph!=null)photograph.recycle();return;}
                 analyzing=false;busy=false;
+                if(!resumed||frame!=captureId||isDestroyed()||isFinishing()){
+                    if(photograph!=null)photograph.recycle();
+                    if(resumed&&!isDestroyed()&&!isFinishing())startCamera();
+                    return;
+                }
                 recognitionFinished(evaluation);
                 if(isFinishing()){if(photograph!=null)photograph.recycle();return;}
                 if(photograph!=null){photo.setImageBitmap(photograph);photo.setVisibility(View.VISIBLE);}
@@ -257,6 +277,14 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
             });
         });
     }
+    private void clearPhoto(){
+        if(photo==null)return;
+        photo.setImageDrawable(null);
+        photo.setVisibility(View.GONE);
+        challengePassed=false;
+        result.setText("");
+    }
+
     private void recognitionFinished(ObjectRecognition.Result evaluation){
         challengePassed=evaluation.passed;
         if(challengePassed&&puzzle!=null){

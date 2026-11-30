@@ -8,6 +8,7 @@ import android.widget.*;
 public class ChallengeActivity extends Activity {
     static final String PAUSE="pause", MORNING="morning", EDIT="edit", PREVIEW="preview";
     Puzzle challenge; PuzzleView puzzleView;
+    TextView routineLabel;
     String answer="", purpose, routine; long sequenceStart; boolean test;
     static Intent intent(Context c,String purpose){return intent(c,purpose,MORNING.equals(purpose)?Store.activeRoutine(c):Store.selected(c));}
     static Intent intent(Context c,String purpose,String routine){return new Intent(c,ChallengeActivity.class).putExtra("routine",routine).putExtra("purpose",purpose).putExtra("start",Store.prefs(c).getLong("activeStart",0)).putExtra("test",Store.prefs(c).getBoolean("activeTest",false));}
@@ -24,7 +25,7 @@ public class ChallengeActivity extends Activity {
         if(challenge.type!=type&&System.currentTimeMillis()<deadline)challenge=Store.newPuzzle(this,type,2);
         LinearLayout page=Ui.shell(this,true);page.addView(Ui.bold(this,"ϟ  PANIK ATTAK",13,Ui.TEXT));Ui.space(page,24);
         page.addView(Ui.bold(this,getString(PREVIEW.equals(purpose)?R.string.preview:R.string.gate_heading),13,Ui.LILAC));Ui.space(page,12);
-        page.addView(Ui.bold(this,Store.name(this,routine),20,Ui.LIME));Ui.space(page,12);
+        routineLabel=Ui.bold(this,PrivateLabels.viewName(this,routine),20,Ui.LIME);page.addView(routineLabel);Ui.space(page,12);
         if(!PREVIEW.equals(purpose)){
             page.addView(Ui.bold(this,getString(PAUSE.equals(purpose)?R.string.pause_title:EDIT.equals(purpose)?R.string.edit_title:R.string.morning_title),28,Ui.TEXT));Ui.space(page,12);
             page.addView(Ui.text(this,getString(PAUSE.equals(purpose)?R.string.pause_hint:EDIT.equals(purpose)?R.string.edit_hint:R.string.morning_hint),14,Ui.MUTED));Ui.space(page,22);
@@ -50,5 +51,7 @@ public class ChallengeActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==PuzzleView.CAMERA_REQUEST&&result==RESULT_OK&&puzzleView!=null)puzzleView.cameraResult(data);}
     @Override protected void onSaveInstanceState(Bundle out){if(challenge!=null)out.putString("puzzle",challenge.encode());super.onSaveInstanceState(out);}
     @Override protected void onPause(){if(puzzleView!=null)puzzleView.suspend();super.onPause();}
-    @Override protected void onResume(){super.onResume();if(puzzleView!=null)puzzleView.resume();}
+    @Override protected void onResume(){super.onResume();updatePrivacy();if(puzzleView!=null)puzzleView.resume();}
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);updatePrivacy();}
+    private void updatePrivacy(){if(routineLabel!=null)routineLabel.setText(PrivateLabels.viewName(this,routine));}
 }
