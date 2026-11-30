@@ -87,6 +87,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if((request==AppBackup.CREATE||request==AppBackup.OPEN)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+            if(request==AppBackup.CREATE)saveBackup(data.getData());else readBackup(data.getData());
+        }
         if(request==84&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();int days=exportDays;String id=exportRoutine;long day=exportDate;
             HabitHistory.IO.execute(()->{try{List<HabitStats.Session> sessions=HabitStats.sessions(HabitHistory.events(this));if(days>0)sessions=HabitStats.filter(sessions,LocalDate.ofEpochDay(day),days,id);
@@ -98,6 +101,60 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             if(result==RESULT_OK&&id!=null&&Store.exists(this,id)&&!Store.prefs(this).getBoolean("ringing",false)){openRoutine(id);openEditor(edit);}}
         if(request==82){String id=pendingDelete;pendingDelete=null;if(result==RESULT_OK&&id!=null){Store.delete(this,id);Scheduler.schedule(this);render();}}
     }
+    void chooseBackup(boolean create){
+        if(!create&&!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
+        Intent intent=new Intent(create?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
+        if(create)intent.putExtra(Intent.EXTRA_TITLE,"Panik-Attak-"+LocalDate.now()+".json");
+        try{startActivityForResult(intent,create?AppBackup.CREATE:AppBackup.OPEN);}
+        catch(ActivityNotFoundException|SecurityException missing){backupMessage(R.string.backup_file_error);}
+    }
+
+    private void saveBackup(Uri uri){
+        try{
+            var config=AppBackup.configuration(this);
+            HabitHistory.IO.execute(()->{
+                try{AppBackup.write(this,uri,config);backupMessage(R.string.backup_saved);}
+                catch(Exception error){backupMessage(R.string.backup_file_error);}
+            });
+        }catch(org.json.JSONException error){backupMessage(R.string.backup_file_error);}
+    }
+
+    private void readBackup(Uri uri){
+        HabitHistory.IO.execute(()->{
+            try{
+                var archive=AppBackup.read(this,uri);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    Ui.dialog(this).setTitle(R.string.backup_restore)
+                            .setMessage(getString(R.string.backup_confirm,archive.routines().size(),archive.events().size()))
+                            .setNegativeButton(R.string.cancel,null)
+                            .setPositiveButton(R.string.backup_restore,(dialog,which)->restoreBackup(archive)).show();
+                });
+            }catch(Exception invalid){backupMessage(R.string.backup_invalid);}
+        });
+    }
+
+    private void restoreBackup(AppBackup.Data archive){
+        if(!AppBackup.canRestore(this)){backupMessage(R.string.backup_busy);return;}
+        try{
+            AppBackup.restoreSettings(this,archive);
+            Scheduler.schedule(this);
+            render();
+        }catch(Exception failure){backupMessage(R.string.backup_file_error);return;}
+        HabitHistory.IO.execute(()->{
+            try{
+                HabitHistory.importEvents(this,archive.events());
+                HabitHistory.maintenance(this);
+                backupMessage(R.string.backup_restored);
+            }catch(RuntimeException failure){backupMessage(R.string.backup_history_error);}
+        });
+    }
+
+    private void backupMessage(int message){
+        runOnUiThread(()->Toast.makeText(this,message,Toast.LENGTH_LONG).show());
+    }
+
     void exportHabits(boolean filtered){
         exportDays=filtered?HabitsPage.days(this):0;exportRoutine=filtered?HabitsPage.routine(this):"";exportDate=LocalDate.now().toEpochDay();
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Panik-Attak-abitudini-"+LocalDate.now()+".csv"),84);}catch(ActivityNotFoundException missing){Toast.makeText(this,"Nessuna app disponibile per salvare il file.",Toast.LENGTH_LONG).show();}
@@ -119,6 +176,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     void activate(String routine){
         if(!Store.exists(this,routine))return;
         if(!ready())return;
+        if(NightRinger.enabled(this)){
+            enableRoutine(routine);
+            Toast.makeText(this,R.string.night_ringer_scheduled,Toast.LENGTH_LONG).show();
+            return;
+        }
         CallRinger.Result result=CallRinger.enable(this);
         if(result==CallRinger.Result.NEED_ACCESS){
             Ui.dialog(this).setTitle("Consenti la gestione della suoneria")
@@ -132,8 +194,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 .setPositiveButton("Apri impostazioni",(d,w)->startActivity(new Intent(result==CallRinger.Result.DND_BLOCKS_CALLS?Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS:Settings.ACTION_SOUND_SETTINGS)))
                 .setNegativeButton("Chiudi",null).show();return;
         }
-        Store.prefs(this).edit().putBoolean(Store.key(routine,"enabled"),true).remove(Store.key(routine,"skip")).apply();Scheduler.schedule(this);render();
+        enableRoutine(routine);
         Toast.makeText(this,"Sequenza attiva · suoneria accesa · Non disturbare invariato",Toast.LENGTH_LONG).show();
+    }
+    private void enableRoutine(String routine){
+        Store.prefs(this).edit().putBoolean(Store.key(routine,"enabled"),true).remove(Store.key(routine,"skip")).apply();
+        Scheduler.schedule(this);render();
     }
     void render(){
         if(shell==null)return;
@@ -158,18 +224,18 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     void renderRoutineDetail(LinearLayout page){
         page.addView(Ui.button(this,getString(R.string.manage_routine),Ui.CARD,Ui.TEXT,()->RoutineUi.manage(this)));Ui.space(page,20);
         LinearLayout heading=Ui.row(this);Ui.weighted(heading,Ui.bold(this,"Il tuo prossimo risveglio",14,Ui.MUTED));TextView status=Ui.bold(this,Store.enabled(this)?"●  ATTIVA":"○  IN PAUSA",10,Store.enabled(this)?Ui.LIME:Ui.MUTED);heading.addView(status);page.addView(heading);Ui.space(page,12);
-        LinearLayout hero=Ui.card(this,Ui.LIME);
+        LinearLayout hero=Ui.card(this,Ui.CARD);
         String selected=Store.selected(this);
         Plan.Event upcoming=Store.enabled(this)?plan.next(System.currentTimeMillis(),Store.skipped(this,selected),ZoneId.systemDefault()):null;long next=upcoming==null?0:upcoming.at;
         String dateLabel="LA TUA PRIMA SVEGLIA";
         if(Store.enabled(this)&&next>0){LocalDate date=Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()).toLocalDate();dateLabel=(date.equals(LocalDate.now())?"OGGI":date.equals(LocalDate.now().plusDays(1))?"DOMANI":date.format(DateTimeFormatter.ofPattern("EEEE d MMM",Locale.ITALIAN))).toUpperCase(Locale.ITALIAN);}
-        hero.addView(Ui.bold(this,Store.name(this,selected),18,Ui.INK));Ui.space(hero,10);
-        TextView label=Ui.bold(this,dateLabel,11,Ui.INK);label.setLetterSpacing(.12f);LinearLayout timing=Ui.row(this);Ui.weighted(timing,label);
-        countdown=Ui.bold(this,"",14,Ui.INK);countdown.setGravity(Gravity.END);countdown.setPadding(Ui.dp(this,8),0,0,0);countdownAt=next;timing.addView(countdown);hero.addView(timing);updateCountdown();Ui.space(hero,10);
-        LinearLayout clock=Ui.row(this);TextView time=Ui.text(this,Store.enabled(this)&&next>0?Store.time(next):String.format(Locale.ITALIAN,"%02d:%02d",plan.hour,plan.minute),66,Ui.INK);time.setLetterSpacing(-.05f);Ui.weighted(clock,time);TextView change=Ui.button(this,"Modifica ↗",0x25000000,Ui.INK,this::editTime);clock.addView(change);hero.addView(clock);Ui.space(hero,12);
-        hero.addView(Ui.text(this,dayLabel()+"  ·  "+plan.count()+" richiami",13,Ui.INK));Ui.space(hero,21);
-        hero.addView(Ui.button(this,Store.enabled(this)?"Metti in pausa · risolvi":"Attiva la sequenza  →",Ui.INK,Ui.LIME,()->{if(Store.enabled(this)){startActivity(ChallengeActivity.intent(this,ChallengeActivity.PAUSE));}else activate();}));page.addView(hero);Ui.space(page,26);
-        LinearLayout sequenceHeader=Ui.row(this);Ui.weighted(sequenceHeader,Ui.bold(this,"Dal sonno al panico",21,Ui.TEXT));TextView preview=Ui.text(this,"Anteprima ↗",12,Ui.LIME);preview.setPadding(6,14,0,14);preview.setOnClickListener(v->preview());sequenceHeader.addView(preview);page.addView(sequenceHeader);Ui.space(page,7);page.addView(Ui.text(this,getString(R.string.phase_hint,plan.total()),13,Ui.MUTED));Ui.space(page,16);
+        hero.addView(Ui.bold(this,Store.name(this,selected),18,Ui.TEXT));Ui.space(hero,10);
+        TextView label=Ui.bold(this,dateLabel,13,Ui.MUTED);label.setLetterSpacing(.12f);LinearLayout timing=Ui.row(this);Ui.weighted(timing,label);
+        countdown=Ui.bold(this,"",14,Ui.TEXT);countdown.setGravity(Gravity.END);countdown.setPadding(Ui.dp(this,8),0,0,0);countdownAt=next;timing.addView(countdown);hero.addView(timing);updateCountdown();Ui.space(hero,10);
+        LinearLayout clock=Ui.column(this);TextView time=Ui.clock(this,Store.enabled(this)&&next>0?Store.time(next):String.format(Locale.ITALIAN,"%02d:%02d",plan.hour,plan.minute),60);clock.addView(time);TextView change=Ui.button(this,"Modifica orario",Ui.BG,Ui.TEXT,this::editTime);clock.addView(change);hero.addView(clock);Ui.space(hero,12);
+        hero.addView(Ui.text(this,dayLabel()+"  ·  "+plan.count()+" richiami",13,Ui.MUTED));Ui.space(hero,21);
+        hero.addView(Ui.button(this,Store.enabled(this)?"Metti in pausa · risolvi":"Attiva la sequenza",Ui.LIME,Ui.INK,()->{if(Store.enabled(this)){startActivity(ChallengeActivity.intent(this,ChallengeActivity.PAUSE));}else activate();}));page.addView(hero);Ui.space(page,26);
+        LinearLayout sequenceHeader=Ui.row(this);Ui.weighted(sequenceHeader,Ui.bold(this,"Fasi della routine",21,Ui.TEXT));TextView preview=Ui.text(this,"Anteprima ↗",12,Ui.LIME);preview.setPadding(6,14,0,14);preview.setOnClickListener(v->preview());sequenceHeader.addView(preview);page.addView(sequenceHeader);Ui.space(page,7);page.addView(Ui.text(this,getString(R.string.phase_hint,plan.total()),13,Ui.MUTED));Ui.space(page,16);
         routinePhase=Math.min(routinePhase,plan.phaseCount()-1);
         PhaseCarousel.add(this,page);
         Ui.space(page,10);
@@ -182,13 +248,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         page.addView(addInterval);
         Ui.space(page,7);page.addView(Ui.text(this,"Panic Mode: suono pieno e vibrazione insistente.\nDopo "+timeAt(plan.total())+" non partono altri richiami; quello in corso continua finché lo risolvi.",12,Ui.MUTED));Ui.space(page,24);
-        LinearLayout options=Ui.card(this,Ui.CARD);options.addView(Ui.bold(this,"A modo tuo",18,Ui.TEXT));Ui.space(options,18);
+        LinearLayout options=Ui.card(this,Ui.CARD);options.addView(Ui.bold(this,"Opzioni della routine",18,Ui.TEXT));Ui.space(options,18);
         options.addView(Ui.button(this,"Ripeti  ·  "+dayLabel(),0x12FFFFFF,Ui.TEXT,this::editDays));Ui.space(options,10);
-        Switch vibration=new Switch(this);vibration.setText("Vibrazione");vibration.setTextColor(Ui.TEXT);vibration.setTextSize(15);vibration.setMinHeight(Ui.dp(this,52));vibration.setChecked(Store.vibration(this,selected));vibration.setOnCheckedChangeListener((b,on)->Store.prefs(this).edit().putBoolean(Store.key(selected,"vibration"),on).apply());options.addView(vibration);
+        Switch vibration=new Switch(this);vibration.setText("Vibrazione");vibration.setTextColor(Ui.TEXT);Ui.textSize(vibration,15);vibration.setMinHeight(Ui.dp(this,52));vibration.setChecked(Store.vibration(this,selected));vibration.setOnCheckedChangeListener((b,on)->Store.prefs(this).edit().putBoolean(Store.key(selected,"vibration"),on).apply());options.addView(vibration);
         options.addView(Ui.button(this,getString(R.string.puzzle_title)+" · "+getResources().getStringArray(R.array.puzzle_types)[plan.puzzleType],0x12FFFFFF,Ui.TEXT,()->requestEdit(6)));Ui.space(options,10);
         options.addView(Ui.button(this,getString(R.string.state_manage),0x12FFFFFF,Ui.TEXT,()->requestEdit(MANAGE_STATES)));Ui.space(options,10);
         options.addView(Ui.button(this,getString(R.string.preview_puzzle),0x12FFFFFF,Ui.LILAC,this::previewPuzzle));Ui.space(options,10);
-        Switch escalating=new Switch(this);escalating.setText(R.string.escalating);escalating.setTextColor(Ui.TEXT);escalating.setMinHeight(Ui.dp(this,52));escalating.setChecked(plan.escalating);escalating.setOnClickListener(v->{escalating.setChecked(plan.escalating);requestEdit(7);});options.addView(escalating);
+        Switch escalating=new Switch(this);if(Ui.scale(this)>1)Ui.textSize(escalating,15);escalating.setText(R.string.escalating);escalating.setTextColor(Ui.TEXT);escalating.setMinHeight(Ui.dp(this,52));escalating.setChecked(plan.escalating);escalating.setOnClickListener(v->{escalating.setChecked(plan.escalating);requestEdit(7);});options.addView(escalating);
         options.addView(Ui.text(this,getString(R.string.escalating_hint),12,Ui.MUTED));Ui.space(options,12);
         options.addView(Ui.text(this,getString(R.string.puzzle_explanation),13,Ui.MUTED));page.addView(options);Ui.space(page,16);
         page.addView(Ui.button(this,"Suono e permessi ↗",Ui.CARD,Ui.TEXT,this::openSettings));Ui.space(page,16);
@@ -198,7 +264,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     String timeAt(int offset){return LocalTime.of(plan.hour,plan.minute).plusMinutes(offset).format(DateTimeFormatter.ofPattern("HH:mm"));}
     String dayLabel(){if(plan.days==127)return "Ogni giorno";if(plan.days==31)return "Lun–Ven";String[] d={"Lun","Mar","Mer","Gio","Ven","Sab","Dom"};ArrayList<String> names=new ArrayList<>();for(int i=0;i<7;i++)if((plan.days&(1<<i))!=0)names.add(d[i]);return String.join(" · ",names);}
     void save(){savePlan();render();}
-    void savePlan(){Store.save(this,plan);Store.prefs(this).edit().remove(Store.key(Store.selected(this),"skip")).apply();Scheduler.schedule(this);}
+    boolean savePlan(){
+        String id=Store.selected(this);
+        if(!Store.save(this,id,plan)){
+            Toast.makeText(this,getString(R.string.camera_math_available,Store.time(CameraGate.deadline(this,id))),Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Store.prefs(this).edit().remove(Store.key(id,"skip")).apply();
+        Scheduler.schedule(this);
+        return true;
+    }
     void editTime(){requestEdit(0);}
     void editDays(){requestEdit(1);}
     void editPhase(int phase){requestEdit(EDIT_PHASE_BASE+phase);}

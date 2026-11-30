@@ -18,7 +18,10 @@ public class ChallengeActivity extends Activity {
         sequenceStart=getIntent().getLongExtra("start",0);test=getIntent().getBooleanExtra("test",false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);if(Build.VERSION.SDK_INT>=27)setShowWhenLocked(true);
         int type=MORNING.equals(purpose)?Store.activePuzzle(this).type:Store.plan(this,routine).puzzleType;
+        long deadline=PREVIEW.equals(purpose)||MORNING.equals(purpose)&&test?0:CameraGate.deadline(this,routine);
+        if(System.currentTimeMillis()<deadline)type=Puzzle.CAMERA;
         challenge=saved==null?Store.newPuzzle(this,type,PREVIEW.equals(purpose)?getIntent().getIntExtra("level",0):2):Puzzle.decode(saved.getString("puzzle"));
+        if(challenge.type!=type&&System.currentTimeMillis()<deadline)challenge=Store.newPuzzle(this,type,2);
         LinearLayout page=Ui.shell(this,true);page.addView(Ui.bold(this,"ϟ  PANIK ATTAK",13,Ui.TEXT));Ui.space(page,24);
         page.addView(Ui.bold(this,getString(PREVIEW.equals(purpose)?R.string.preview:R.string.gate_heading),13,Ui.LILAC));Ui.space(page,12);
         page.addView(Ui.bold(this,Store.name(this,routine),20,Ui.LIME));Ui.space(page,12);
@@ -26,11 +29,16 @@ public class ChallengeActivity extends Activity {
             page.addView(Ui.bold(this,getString(PAUSE.equals(purpose)?R.string.pause_title:EDIT.equals(purpose)?R.string.edit_title:R.string.morning_title),28,Ui.TEXT));Ui.space(page,12);
             page.addView(Ui.text(this,getString(PAUSE.equals(purpose)?R.string.pause_hint:EDIT.equals(purpose)?R.string.edit_hint:R.string.morning_hint),14,Ui.MUTED));Ui.space(page,22);
         }
-        puzzleView=new PuzzleView(this,challenge,this::apply);puzzleView.onWrong=()->HabitHistory.gate(this,routine,sequenceStart,purpose,"wrong",test);page.addView(puzzleView);HabitHistory.gate(this,routine,sequenceStart,purpose,"displayed",test);Ui.space(page,14);
+        puzzleView=new PuzzleView(this,challenge,deadline,this::apply);puzzleView.onWrong=()->HabitHistory.gate(this,routine,sequenceStart,purpose,"wrong",test);page.addView(puzzleView);HabitHistory.gate(this,routine,sequenceStart,purpose,"displayed",test);Ui.space(page,14);
         page.addView(Ui.button(this,getString(PREVIEW.equals(purpose)?R.string.cancel:R.string.cancel_gate),Ui.CARD,Ui.MUTED,this::finish));
     }
     void apply(String value){
         if(!challenge.accepts(value)||!Store.exists(this,routine))return;
+        if(!PREVIEW.equals(purpose)&&!(MORNING.equals(purpose)&&test)&&!CameraGate.accepts(this,routine,challenge,value)){
+            Toast.makeText(this,R.string.camera_required,Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         HabitHistory.gate(this,routine,sequenceStart,purpose,"solved",test);
         boolean applied=true;
         if(PAUSE.equals(purpose))applied=Scheduler.pause(this,routine,challenge,value);

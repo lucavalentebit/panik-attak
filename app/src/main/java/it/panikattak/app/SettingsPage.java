@@ -50,7 +50,15 @@ final class SettingsPage {
     static void toggle(MainActivity a,LinearLayout card,int title,int hint,String key,boolean value){
         LinearLayout row=Ui.row(a);row.setMinimumHeight(Ui.dp(a,64));Ui.weighted(row,labels(a,a.getString(title),a.getString(hint)));
         SwitchCompat toggle=new SwitchCompat(a);toggle.setTag(key);toggle.setContentDescription(a.getString(title));toggle.setMinHeight(Ui.dp(a,48));toggle.setChecked(value);toggle.setThumbTintList(Ui.controlTint());
-        toggle.setOnCheckedChangeListener((button,on)->AppSettings.set(a,key,on));row.addView(toggle);row.setOnClickListener(v->toggle.performClick());card.addView(row);
+        toggle.setOnCheckedChangeListener((button,on)->{
+            AppSettings.set(a,key,on);
+            if(on&&WakeAdaptation.ENABLED.equals(key)
+                    &&a.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+                    &&a.checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                a.requestPermissions(new String[]{android.Manifest.permission.CAMERA},87);
+            }
+        });
+        row.addView(toggle);row.setOnClickListener(v->toggle.performClick());card.addView(row);
     }
     static void add(MainActivity a,LinearLayout page){
         AlarmService.ensureChannel(a);SequenceStatus.ensureChannel(a);
@@ -60,6 +68,11 @@ final class SettingsPage {
         link(a,sound,R.string.settings_alarm_volume,volume==0?a.getString(R.string.settings_volume_zero):a.getString(R.string.settings_volume_level,volume,max),Target.SOUND);separator(sound);
         String dnd=manager.isNotificationPolicyAccessGranted()?a.getString(manager.getCurrentInterruptionFilter()==NotificationManager.INTERRUPTION_FILTER_ALL?R.string.settings_dnd_off:R.string.settings_dnd_check):a.getString(R.string.settings_dnd_access);
         link(a,sound,R.string.settings_calls,dnd,Target.DND);Ui.space(sound,8);sound.addView(Ui.text(a,a.getString(R.string.settings_calls_hint),12,Ui.MUTED));
+
+        separator(sound);
+        toggle(a,sound,R.string.night_ringer_title,R.string.night_ringer_hint,NightRinger.ENABLED,NightRinger.enabled(a));
+        int nightStatus=NightRinger.summary(a);
+        if(NightRinger.enabled(a)&&nightStatus!=0)sound.addView(Ui.text(a,a.getString(nightStatus),12,Ui.MUTED));
 
         LinearLayout notifications=section(a,page,R.string.settings_notifications);
         link(a,notifications,R.string.settings_alarm_notifications,a.getString(alarmNotifications(a)?R.string.settings_allowed:R.string.settings_allow),Target.NOTIFICATIONS);separator(notifications);
@@ -73,6 +86,16 @@ final class SettingsPage {
         boolean unrestricted=a.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(a.getPackageName());
         link(a,reliability,R.string.settings_battery,a.getString(unrestricted?R.string.settings_battery_exempt:R.string.settings_battery_check),Target.BATTERY);Ui.space(reliability,8);reliability.addView(Ui.text(a,a.getString(R.string.settings_battery_hint),12,Ui.MUTED));
         HabitsPage.settings(a,page);
+        LinearLayout adaptation=section(a,page,R.string.adaptive_wake_section);
+        toggle(a,adaptation,R.string.adaptive_wake_title,R.string.adaptive_wake_hint,WakeAdaptation.ENABLED,WakeAdaptation.enabled(a));
+        if(!HabitHistory.enabled(a))adaptation.addView(Ui.text(a,a.getString(R.string.adaptive_wake_history),12,Ui.MUTED));
+        LinearLayout backup=section(a,page,R.string.backup_section);
+        backup.addView(Ui.text(a,a.getString(R.string.backup_hint),12,Ui.MUTED));
+        Ui.space(backup,12);
+        backup.addView(Ui.button(a,a.getString(R.string.backup_export),Ui.LIME,Ui.INK,()->a.chooseBackup(true)));
+        Ui.space(backup,8);
+        backup.addView(Ui.button(a,a.getString(R.string.backup_restore),Ui.BG,Ui.TEXT,()->a.chooseBackup(false)));
+
         LinearLayout experiments=section(a,page,R.string.object_test_section);
         experiments.addView(Ui.text(a,a.getString(R.string.object_test_hint),12,Ui.MUTED));Ui.space(experiments,12);
         experiments.addView(Ui.button(a,a.getString(R.string.object_test_open),Ui.LIME,Ui.INK,()->a.startActivity(new Intent(a,ObjectTestActivity.class))));

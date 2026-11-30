@@ -1,0 +1,100 @@
+name: Ultima alpha prima della beta
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE-NOTES-alpha9.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency: final-alpha-9
+env:
+  TAG: v3.0-alpha.9
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare draft for this revision
+        run: |
+          set -eu
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title 'Panik Attak 3.0 Alpha 9 · Ultima alpha' --notes-file RELEASE-NOTES-alpha9.md
+          fi
+          target=$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)
+          test "$target" = "$GITHUB_SHA"
+      - name: Build phone and tablet
+        run: |
+          set -eu
+          mkdir unsigned
+          bash gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk unsigned/Panik-Attak.apk
+          bash gradlew -PtabletApk=true assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk unsigned/Panik-Attak-Tablet.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alpha-9-da-firmare
+          path: unsigned/
+      - name: Sign with the original key or retrieve signed draft assets
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -eu
+          mkdir signed
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ -n "$KEYSTORE" ]]; then
+            umask 077
+            trap 'rm -f "$RUNNER_TEMP/alpha.keystore"' EXIT
+            printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/alpha.keystore"
+            for apk in unsigned/*.apk; do
+              "$tools/apksigner" sign --ks "$RUNNER_TEMP/alpha.keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "signed/$(basename "$apk")" "$apk"
+            done
+          else
+            gh release download "$TAG" -D signed -p Panik-Attak.apk -p Panik-Attak-Tablet.apk || { echo 'La bozza attende i due APK firmati con la chiave originale.'; exit 1; }
+          fi
+      - name: Verify identity, signer and contents before distribution
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in signed/*.apk; do
+            name=$(basename "$apk")
+            id=it.panikattak.app
+            if [[ "$name" = Panik-Attak-Tablet.apk ]]; then id+=.tablet; fi
+            "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 12b4d56e7d15448031ffda1c109af7763503f6d9b297ad1eb7686c82bc3340e0' "$RUNNER_TEMP/cert"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='$id' versionCode='17' versionName='3.0-alpha.9'" "$RUNNER_TEMP/badging"
+            if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          done
+          test -s signed/Panik-Attak.apk
+          test -s signed/Panik-Attak-Tablet.apk
+          cd signed
+          for apk in *.apk; do sha256sum "$apk" > "$apk.sha256"; done
+      - name: Publish and verify downloads
+        run: |
+          set -eu
+          if [[ $(gh release view "$TAG" --json isDraft --jq .isDraft) = true ]]; then
+            gh release upload "$TAG" signed/*.apk signed/*.sha256 --clobber
+            gh release edit "$TAG" --draft=false --prerelease
+          fi
+          mkdir downloaded
+          gh release download "$TAG" -D downloaded
+          cd downloaded
+          sha256sum -c ../signed/Panik-Attak.apk.sha256 ../signed/Panik-Attak-Tablet.apk.sha256
+          sha256sum -c Panik-Attak.apk.sha256 Panik-Attak-Tablet.apk.sha256
+      - name: Remove superseded releases and keep their source tags
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
+          for old in v3.0-alpha.8-tablet v3.0-alpha.6.2 v3.0-alpha.6.1 v3.0-alpha.6 v3.0-alpha.5 v2.3.0-alpha.1; do
+            if grep -Fxq "$old" "$RUNNER_TEMP/releases"; then gh release delete "$old" --yes; fi
+          done

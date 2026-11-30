@@ -10,54 +10,73 @@ import java.util.*;
 final class PuzzleView extends LinearLayout {
     static final int CAMERA_REQUEST=72;
     interface Solved { void accept(String answer); }
+    final long mathAvailableAt;
+    TextView cameraAlternative;
     final Puzzle puzzle; final Solved solved; final Handler handler=new Handler(Looper.getMainLooper());
     final ArrayList<Integer> entered=new ArrayList<>();
     final int[] order; String answer=""; boolean showing,complete; int selected=-1;
     TextView feedback,input; LinearLayout board; final ArrayList<TextView> cells=new ArrayList<>();Runnable onWrong=()->{};
     static final int[] COLORS={0xFFF24C5A,0xFF3989FF,0xFFFFDF36,0xFF23BD79,0xFFAE63E8,0xFFFF932F};
+    static final String[] COLOR_SYMBOLS={"●","◆","■","▲","★","✚"};
     static final String[] FACES={"😄","🙂","😐","🙁","😢"};
-    PuzzleView(Context c,Puzzle puzzle,Solved solved){super(c);this.puzzle=puzzle;this.solved=solved;order=puzzle.data.clone();setOrientation(VERTICAL);render();}
+    PuzzleView(Context c,Puzzle puzzle,Solved solved){this(c,puzzle,0,solved);}
+    PuzzleView(Context c,Puzzle puzzle,long mathAvailableAt,Solved solved){
+        super(c);this.puzzle=puzzle;this.mathAvailableAt=mathAvailableAt;this.solved=solved;
+        order=puzzle.data.clone();setOrientation(VERTICAL);render();
+    }
     String s(int id){return getContext().getString(id);}
-    TextView label(String value){TextView t=Ui.bold(getContext(),value,21,Ui.TEXT);t.setGravity(Gravity.CENTER);addView(t);return t;}
+    TextView label(String value){TextView t=Ui.bold(getContext(),value,28,Ui.TEXT);t.setGravity(Gravity.CENTER);addView(t);return t;}
     TextView button(String value,Runnable action){return Ui.button(getContext(),value,Ui.CARD,Ui.TEXT,action);}
     void render(){
         removeAllViews();cells.clear();
         if(puzzle.type==Puzzle.CAMERA){
             label(ObjectRecognition.Cutlery.values()[puzzle.data[0]].prompt());Ui.space(this,12);
-            feedback=Ui.text(getContext(),"Fotografa la posata richiesta per risolvere la sfida.",14,Ui.MUTED);addView(feedback);Ui.space(this,12);
-            addView(button("Apri fotocamera",()->{
+            feedback=Ui.text(getContext(),"Inquadra una sola posata, con buona luce.",14,Ui.MUTED);addView(feedback);Ui.space(this,12);
+            addView(Ui.button(getContext(),"Apri fotocamera",Ui.LIME,Ui.INK,()->{
                 if(!complete)((android.app.Activity)getContext()).startActivityForResult(new Intent(getContext(),ObjectTestActivity.class).putExtra("puzzle",puzzle.encode()),CAMERA_REQUEST);
             }));Ui.space(this,12);
-            addView(button("Alternativa · Matematica difficile",()->{
-                if(complete)return;removeAllViews();
+            cameraAlternative=button(s(R.string.camera_math_alternative),()->{
+                if(complete||System.currentTimeMillis()<mathAvailableAt)return;removeAllViews();
                 addView(Ui.text(getContext(),"Risolvi questa operazione se non puoi usare la fotocamera.",14,Ui.MUTED));Ui.space(this,12);
                 PuzzleView fallback=new PuzzleView(getContext(),puzzle.cameraFallback(),this::submit);fallback.onWrong=()->onWrong.run();addView(fallback);
-            }));return;
+            });
+            addView(cameraAlternative);
+            refreshCameraAlternative();
+            return;
         }
         if(puzzle.type==Puzzle.MATH){label(puzzle.question());Ui.space(this,12);input=label(s(R.string.answer));}
         else label(s(puzzle.type==Puzzle.ODD?R.string.odd_hint:puzzle.type==Puzzle.ORDER?(puzzle.level==0?R.string.order_numbers:R.string.order_faces):R.string.watch));
         Ui.space(this,12);feedback=Ui.text(getContext(),s(R.string.solve_hint),13,Ui.MUTED);feedback.setGravity(Gravity.CENTER);addView(feedback);Ui.space(this,12);
         board=Ui.column(getContext());addView(board);
         if(puzzle.type==Puzzle.MATH){
-            for(String[] row:new String[][]{{"1","2","3"},{"4","5","6"},{"7","8","9"},{"⌫","0","→"}}){LinearLayout line=Ui.row(getContext());board.addView(line);for(String key:row){TextView b=button(key,()->key(key));b.setTextSize(24);if(key.equals("⌫"))b.setContentDescription(s(R.string.delete_digit));if(key.equals("→"))b.setContentDescription(s(R.string.confirm));addCell(line,b,56);}}
+            for(String[] row:new String[][]{{"1","2","3"},{"4","5","6"},{"7","8","9"},{"⌫","0","→"}}){LinearLayout line=Ui.row(getContext());board.addView(line);for(String key:row){TextView b=button(key,()->key(key));Ui.textSize(b,24);if(key.equals("⌫"))b.setContentDescription(s(R.string.delete_digit));if(key.equals("→"))b.setContentDescription(s(R.string.confirm));addCell(line,b,56);}}
         }else if(puzzle.type==Puzzle.ORDER){renderOrder();Ui.space(this,12);addView(Ui.text(getContext(),s(R.string.order_accessibility),12,Ui.MUTED));Ui.space(this,12);addView(button(s(R.string.confirm),()->submit(Puzzle.join(order))));}
         else if(puzzle.type==Puzzle.ODD){
             int size=puzzle.level==0?4:5;
             for(int row=0;row<size;row++){LinearLayout line=Ui.row(getContext());board.addView(line);for(int col=0;col<size;col++){
                 final int n=row*size+col;boolean odd=n==puzzle.data[0];
                 String[] shapes={"●","◆","■","▲"};String glyph=puzzle.level==0?shapes[(puzzle.data[1]+(odd?1:0))%4]:"➤";
-                TextView b=new Symbol(getContext(),glyph,puzzle.level>0?puzzle.data[1]*90+(odd?25:0):0);b.setOnClickListener(v->submit(Integer.toString(n)));b.setContentDescription(getContext().getString(R.string.symbol,n+1));addCell(line,b,52);
+                TextView b=new Symbol(getContext(),glyph,puzzle.level>0?puzzle.data[1]*90+(odd?25:0):0);b.setOnClickListener(v->submit(Integer.toString(n)));String description=puzzle.level==0?new String[]{"cerchio","rombo","quadrato","triangolo"}[(puzzle.data[1]+(odd?1:0))%4]:"freccia a "+(puzzle.data[1]*90+(odd?25:0))+" gradi";b.setContentDescription(getContext().getString(R.string.symbol,n+1)+", "+description);addCell(line,b,52);
             }}
         }else{
-            if(puzzle.type==Puzzle.COLORS){LinearLayout strip=Ui.row(getContext());board.addView(strip);for(int v:puzzle.data){TextView t=Ui.bold(getContext(),"●",30,COLORS[v]);t.setGravity(Gravity.CENTER);strip.addView(t,new LinearLayout.LayoutParams(0,Ui.dp(getContext(),52),1));cells.add(t);}Ui.space(board,10);}
+            if(puzzle.type==Puzzle.COLORS){LinearLayout strip=Ui.row(getContext());board.addView(strip);for(int v:puzzle.data){TextView t=Ui.bold(getContext(),COLOR_SYMBOLS[v],30,COLORS[v]);t.setContentDescription(getResources().getStringArray(R.array.color_names)[v]);t.setGravity(Gravity.CENTER);strip.addView(t,new LinearLayout.LayoutParams(0,Ui.dp(getContext(),52),1));cells.add(t);}Ui.space(board,10);}
             int count=puzzle.type==Puzzle.COLORS?6:9;
-            for(int row=0;row<count/3;row++){LinearLayout line=Ui.row(getContext());board.addView(line);for(int col=0;col<3;col++){final int n=row*3+col;TextView b=button(puzzle.type==Puzzle.COLORS?"●":"",()->tap(n));b.setTextSize(38);b.setTextColor(COLORS[n%6]);b.setContentDescription(puzzle.type==Puzzle.COLORS?getResources().getStringArray(R.array.color_names)[n]:getContext().getString(R.string.tile,n+1));addCell(line,b,58);if(puzzle.type==Puzzle.TILES)cells.add(b);}}
+            for(int row=0;row<count/3;row++){LinearLayout line=Ui.row(getContext());board.addView(line);for(int col=0;col<3;col++){final int n=row*3+col;TextView b=button(puzzle.type==Puzzle.COLORS?COLOR_SYMBOLS[n]:"",()->tap(n));Ui.textSize(b,38);b.setTextColor(COLORS[n%6]);b.setContentDescription(puzzle.type==Puzzle.COLORS?getResources().getStringArray(R.array.color_names)[n]:getContext().getString(R.string.tile,n+1));addCell(line,b,58);if(puzzle.type==Puzzle.TILES)cells.add(b);}}
             Ui.space(this,10);addView(button(s(R.string.replay),this::play));play();
         }
     }
+    final Runnable updateCameraAlternative=this::refreshCameraAlternative;
+    void refreshCameraAlternative(){
+        if(cameraAlternative==null)return;
+        handler.removeCallbacks(updateCameraAlternative);
+        long remaining=mathAvailableAt-System.currentTimeMillis();
+        cameraAlternative.setEnabled(remaining<=0);
+        cameraAlternative.setVisibility(remaining<=0 ? VISIBLE : GONE);
+        if(remaining>0)handler.postDelayed(updateCameraAlternative,Math.min(remaining,60_000L));
+    }
     static final class Symbol extends androidx.appcompat.widget.AppCompatTextView {
         final float angle;
-        Symbol(Context context,String glyph,float angle){super(context);this.angle=angle;setText(glyph);setTextSize(28);setTextColor(Ui.LILAC);setGravity(Gravity.CENTER);setBackground(Ui.shape(Ui.CARD,Ui.dp(context,18)));setClickable(true);setFocusable(true);}
+        Symbol(Context context,String glyph,float angle){super(context);this.angle=angle;setText(glyph);Ui.textSize(this,28);setTextColor(Ui.LILAC);setGravity(Gravity.CENTER);setBackground(Ui.shape(Ui.CARD,Ui.dp(context,18)));setClickable(true);setFocusable(true);}
         @Override protected void onDraw(android.graphics.Canvas canvas){canvas.save();canvas.rotate(angle,getWidth()/2f,getHeight()/2f);super.onDraw(canvas);canvas.restore();}
     }
     void addCell(LinearLayout row,TextView t,int height){
@@ -94,7 +113,7 @@ final class PuzzleView extends LinearLayout {
         board.removeAllViews();LinearLayout row=new LinearLayout(getContext()){ {setChildrenDrawingOrderEnabled(true);} @Override protected int getChildDrawingOrder(int count,int position){int raised=dragFrom>=0?dragFrom:selected;if(raised<0)return position;if(position==count-1)return raised;return position>=raised?position+1:position;} };row.setGravity(Gravity.CENTER_VERTICAL);row.setClipChildren(false);board.setClipChildren(false);board.addView(row);
         for(int i=0;i<order.length;i++){final int pos=i;String value=puzzle.level==0?Integer.toString(order[i]):FACES[order[i]];
             TextView t=button(value,()->{if(complete||settling)return;if(selected<0){selected=pos;highlightOrder();}else swap(selected,pos);});
-            t.setTextSize(puzzle.level==0?25:27);t.setContentDescription(getContext().getString(R.string.tile_value,value));
+            Ui.textSize(t,puzzle.level==0?25:27);t.setContentDescription(getContext().getString(R.string.tile_value,value));
             t.setOnTouchListener(new OnTouchListener(){
                 float downX,downY;boolean dragging,abandoned;
                 @Override public boolean onTouch(View v,MotionEvent e){
@@ -133,7 +152,7 @@ final class PuzzleView extends LinearLayout {
         if(a!=b)second.animate().translationX(-offset).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         first.animate().translationX(offset).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).withEndAction(()->{settling=false;renderOrder();}).start();
     }
-    void submit(String value){if(complete||settling||dragFrom>=0)return;if(puzzle.accepts(value)){complete=true;handler.removeCallbacksAndMessages(null);feedback.setText(s(R.string.correct));feedback.setTextColor(Ui.LIME);solved.accept(value);}else wrong();}
+    void submit(String value){if(complete||settling||dragFrom>=0)return;if(puzzle.accepts(value)){if(puzzle.type==Puzzle.CAMERA&&!puzzle.solution().equals(value)&&System.currentTimeMillis()<mathAvailableAt)return;complete=true;handler.removeCallbacksAndMessages(null);feedback.setText(s(R.string.correct));feedback.setTextColor(Ui.LIME);solved.accept(value);}else wrong();}
     void cameraResult(Intent result){if(result!=null&&puzzle.cameraResult(result.getStringExtra("puzzle"),result.getStringExtra("answer")))submit(result.getStringExtra("answer"));}
     void wrong(){
         onWrong.run();
@@ -144,6 +163,6 @@ final class PuzzleView extends LinearLayout {
         handler.postDelayed(()->{setBackgroundColor(Ui.BG);feedback.setTextColor(Ui.MUTED);},700);
     }
     void suspend(){handler.removeCallbacksAndMessages(null);if(puzzle.type==Puzzle.ORDER){for(TextView cell:orderCells)cell.animate().cancel();settling=false;dragFrom=-1;selected=-1;renderOrder();}}
-    void resume(){if(!complete&&(puzzle.type==Puzzle.COLORS||puzzle.type==Puzzle.TILES))play();}
+    void resume(){refreshCameraAlternative();if(!complete&&(puzzle.type==Puzzle.COLORS||puzzle.type==Puzzle.TILES))play();}
     @Override protected void onDetachedFromWindow(){suspend();super.onDetachedFromWindow();}
 }
