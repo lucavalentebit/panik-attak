@@ -7,15 +7,18 @@ import java.util.*;
 /** Persisted outstanding alarms. At most one current recall per routine and test mode. */
 final class AlarmQueue {
     static final class Entry {
-        final String routine,puzzle,phaseName;final long at,start;final int phase;final boolean test;
+        final String routine,puzzle,phaseName;final long at,start,end;final int phase;final boolean test;
         Entry(String routine,long at,long start,int phase,boolean test,String puzzle){
-            this(routine,at,start,phase,legacyName(phase),test,puzzle);
+            this(routine,at,start,0,phase,legacyName(phase),test,puzzle);
         }
         Entry(String routine,long at,long start,int phase,String phaseName,boolean test,String puzzle){
-            this.routine=routine;this.at=at;this.start=start;this.phase=phase;this.phaseName=phaseName;
+            this(routine,at,start,0,phase,phaseName,test,puzzle);
+        }
+        Entry(String routine,long at,long start,long end,int phase,String phaseName,boolean test,String puzzle){
+            this.routine=routine;this.at=at;this.start=start;this.end=end;this.phase=phase;this.phaseName=phaseName;
             this.test=test;this.puzzle=puzzle;
         }
-        JSONObject json() throws JSONException{return new JSONObject().put("routine",routine).put("at",at).put("start",start).put("phase",phase).put("phaseName",phaseName).put("test",test).put("puzzle",puzzle);}
+        JSONObject json() throws JSONException{return new JSONObject().put("routine",routine).put("at",at).put("start",start).put("end",end).put("phase",phase).put("phaseName",phaseName).put("test",test).put("puzzle",puzzle);}
     }
     static String legacyName(int phase){
         return Plan.NAMES[Math.max(0,Math.min(Plan.NAMES.length-1,phase))];
@@ -26,7 +29,7 @@ final class AlarmQueue {
     static List<Entry> read(Context c){
         var prefs=Store.prefs(c);ArrayList<Entry> entries=new ArrayList<>();
         if(!prefs.getBoolean("ringing",false))return entries;
-        try{JSONArray array=new JSONArray(prefs.getString("ringQueue","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);entries.add(new Entry(o.getString("routine"),o.getLong("at"),o.getLong("start"),o.getInt("phase"),o.optString("phaseName",legacyName(o.getInt("phase"))),o.getBoolean("test"),o.getString("puzzle")));}}catch(JSONException e){throw new IllegalStateException("Cannot read pending alarms",e);}
+        try{JSONArray array=new JSONArray(prefs.getString("ringQueue","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);entries.add(new Entry(o.getString("routine"),o.getLong("at"),o.getLong("start"),o.optLong("end"),o.getInt("phase"),o.optString("phaseName",legacyName(o.getInt("phase"))),o.getBoolean("test"),o.getString("puzzle")));}}catch(JSONException e){throw new IllegalStateException("Cannot read pending alarms",e);}
         if(entries.isEmpty())entries.add(new Entry(Store.activeRoutine(c),prefs.getLong("activeAt",0),prefs.getLong("activeStart",0),prefs.getInt("activePhase",0),activePhaseName(c,prefs.getInt("activePhase",0)),prefs.getBoolean("activeTest",false),Store.activePuzzle(c).encode()));
         return entries;
     }
@@ -48,12 +51,16 @@ final class AlarmQueue {
         Plan plan=Store.plan(c,id);
         int intensity=test?Plan.PANIC:plan.phaseLevel(phase);
         String name=test?legacyName(Plan.PANIC):plan.phaseName(phase);
-        Puzzle puzzle=Store.newPuzzle(c,test?plan.puzzleType:plan.puzzleFor(phase),Puzzle.level(!test&&plan.escalating,ignored));
+        int type=test?plan.puzzleType:plan.puzzleFor(phase);
+        if(!test&&intensity==Plan.PANIC&&type==Puzzle.MATH&&WakeAdaptation.shouldUseCamera(c,id,at))type=Puzzle.CAMERA;
+        Puzzle puzzle=Store.newPuzzle(c,type,Puzzle.level(!test&&plan.escalating,ignored));
         Entry previous=index<0?null:entries.get(index);
-        Entry entry=new Entry(id,at,start,intensity,name,test,puzzle.encode());if(index<0)entries.add(entry);else entries.set(index,entry);write(c,entries);
+        long end=previous!=null&&previous.start==start&&previous.end>0?previous.end:plan.end(start);
+        if(!test&&puzzle.type==Puzzle.CAMERA)CameraGate.remember(c,id,start,end);
+        Entry entry=new Entry(id,at,start,end,intensity,name,test,puzzle.encode());if(index<0)entries.add(entry);else entries.set(index,entry);write(c,entries);
         if(previous!=null){HabitHistory.record(c,previous,"superseded","recall");if(previous.start!=start)HabitHistory.record(c,previous,"interrupted","recall");}
         HabitHistory.record(c,entry,"delivered","recall");
-        if(!test)SequenceStatus.delivered(c,id,start,at,intensity,name);
+        if(!test){SequenceStatus.delivered(c,id,start,at,intensity,name);if(previous==null||previous.start!=start)WakeAdaptation.refresh(c); }
     }
     static void removeRoutine(Context c,String id){List<Entry> entries=read(c);entries.removeIf(e->e.routine.equals(id));write(c,entries);}
     static void clear(Context c){write(c,new ArrayList<>());}

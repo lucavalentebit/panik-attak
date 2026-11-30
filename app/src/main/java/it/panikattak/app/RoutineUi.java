@@ -10,9 +10,9 @@ import java.util.*;
 final class RoutineUi {
     static void add(MainActivity a,LinearLayout page){
         page.addView(Ui.bold(a,a.getString(R.string.routines_title),28,Ui.TEXT));Ui.space(page,8);
-        page.addView(Ui.text(a,a.getString(R.string.routines_hint),13,Ui.MUTED));Ui.space(page,22);
+        Ui.space(page,16);
         for(Store.Routine routine:Store.routines(a)){
-            LinearLayout card=Ui.card(a,Ui.CARD),row=Ui.row(a);
+            LinearLayout card=Ui.column(a),row=Ui.row(a);
             LinearLayout words=Ui.column(a);words.addView(Ui.bold(a,routine.name,18,Ui.TEXT));Ui.space(words,7);
             Plan plan=Store.plan(a,routine.id);List<String> days=new ArrayList<>();String[] labels=a.getResources().getStringArray(R.array.routine_days);for(int d=0;d<7;d++)if((plan.days&(1<<d))!=0)days.add(labels[d]);
             words.addView(Ui.text(a,a.getString(R.string.routine_summary,MainActivity.formatMinutes(plan.hour*60+plan.minute),String.join(" · ",days)),11,Ui.MUTED));
@@ -21,7 +21,7 @@ final class RoutineUi {
             toggle.setOnClickListener(v->{toggle.setChecked(Store.enabled(a,routine.id));if(Store.enabled(a,routine.id))a.startActivity(ChallengeActivity.intent(a,ChallengeActivity.PAUSE,routine.id));else a.activate(routine.id);});row.addView(toggle);card.addView(row);Ui.space(card,8);
             LinearLayout bottom=Ui.row(a);Plan.Event next=Store.enabled(a,routine.id)?plan.next(System.currentTimeMillis(),Store.skipped(a,routine.id),java.time.ZoneId.systemDefault()):null;
             Ui.weighted(bottom,Ui.text(a,next==null?"In pausa":"Attiva · "+TodayPage.date(next.at)+" "+Store.time(next.at),12,next==null?Ui.MUTED:Ui.LIME));
-            TextView menu=Ui.button(a,"⋮",0x12FFFFFF,Ui.TEXT,()->{Store.select(a,routine.id);manage(a);});menu.setContentDescription("Gestisci "+routine.name);menu.setMinHeight(Ui.dp(a,48));menu.setTextSize(22);bottom.addView(menu,new LinearLayout.LayoutParams(Ui.dp(a,48),Ui.dp(a,48)));card.addView(bottom);page.addView(card);Ui.space(page,12);
+            TextView menu=Ui.button(a,"⋮",0x12FFFFFF,Ui.TEXT,()->{Store.select(a,routine.id);manage(a);});menu.setContentDescription("Gestisci "+routine.name);menu.setMinHeight(Ui.dp(a,48));menu.setPadding(0,0,0,0);Ui.textSize(menu,22);bottom.addView(menu,new LinearLayout.LayoutParams(Ui.dp(a,48),Ui.dp(a,48)));card.addView(bottom);page.addView(card);View rule=new View(a);rule.setBackgroundColor(0xFF394437);page.addView(rule,new LinearLayout.LayoutParams(-1,Ui.dp(a,1)));Ui.space(page,12);
         }
         Ui.space(page,8);page.addView(Ui.button(a,a.getString(R.string.new_routine),Ui.LIME,Ui.INK,()->nameDialog(a,0)));
     }

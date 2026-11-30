@@ -76,7 +76,7 @@ public final class ObjectTestActivity extends Activity implements TextureView.Su
         Ui.space(page,12);shoot=Ui.button(this,"Avvio fotocamera…",Ui.LIME,Ui.INK,this::capture);shoot.setEnabled(false);page.addView(shoot);
         Ui.space(page,12);status=Ui.text(this,"Avvio dell’anteprima…",13,Ui.MUTED);page.addView(status);
         Ui.space(page,12);result=Ui.bold(this,"",16,Ui.TEXT);page.addView(result);
-        Ui.space(page,20);page.addView(Ui.text(this,puzzle==null?"Prova sperimentale: il modello può sbagliare. Questa prova non modifica le sveglie. Le foto vengono analizzate sul telefono e non vengono salvate nello storico.":"Il modello può sbagliare. Se non puoi usare la fotocamera, torna alla sfida e scegli Matematica difficile. Le foto vengono analizzate sul telefono e non vengono salvate nello storico.",12,Ui.MUTED));
+        Ui.space(page,20);page.addView(Ui.text(this,puzzle==null?"Prova sperimentale: il modello può sbagliare. Questa prova non modifica le sveglie. Le foto vengono analizzate sul telefono e non vengono salvate nello storico.":"La foto viene analizzata sul telefono. Se la posata non viene riconosciuta, cambia luce o inquadratura e riprova.",12,Ui.MUTED));
     }
     @Override protected void onSaveInstanceState(Bundle state){state.putBoolean("lightEnabled",lightEnabled);if(target!=null)state.putString("cutleryTarget",target.name());super.onSaveInstanceState(state);}
     @Override protected void onResume(){super.onResume();resumed=true;startCamera();}

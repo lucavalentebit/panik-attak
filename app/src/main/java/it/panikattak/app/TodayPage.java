@@ -53,10 +53,6 @@ final class TodayPage {
         List<Upcoming> next=upcoming(a,now,zone);
         LocalDate nextDay=next.isEmpty()?null:Instant.ofEpochMilli(next.get(0).event.at).atZone(zone).toLocalDate();
         boolean freeWeekend=RoutineSchedule.freeWeekend(today,!runs.isEmpty(),nextDay);
-        if(freeWeekend&&!next.isEmpty()){
-            page.addView(weekendCard(a));
-            Ui.space(page,12);
-        }
         if(next.isEmpty()){
             LinearLayout card=freeWeekend?weekendCard(a):Ui.card(a,Ui.CARD);
             if(!freeWeekend){
@@ -67,12 +63,17 @@ final class TodayPage {
             card.addView(Ui.button(a,a.getString(R.string.choose_routine),Ui.LIME,Ui.INK,()->a.navigate(MainActivity.ROUTINES)));page.addView(card);
         }else{
             Upcoming first=next.get(0);List<Upcoming> tied=new ArrayList<>();for(var item:next)if(item.event.at==first.event.at)tied.add(item);
-            LinearLayout card=Ui.card(a,Ui.LIME);card.addView(Ui.bold(a,a.getString(R.string.next_alarm),13,Ui.INK));Ui.space(card,12);
-            card.addView(Ui.bold(a,first.routine.name,22,Ui.INK));if(tied.size()>1){Ui.space(card,6);card.addView(Ui.text(a,a.getString(R.string.more_routines,tied.size()-1),14,Ui.INK));}
-            Ui.space(card,20);LinearLayout timing=Ui.row(a);Ui.weighted(timing,Ui.bold(a,date(first.event.at),13,Ui.INK));
-            a.countdown=Ui.bold(a,"",15,Ui.INK);a.countdownAt=first.event.at;a.countdown.setGravity(Gravity.END);timing.addView(a.countdown);card.addView(timing);
-            Ui.space(card,8);card.addView(Ui.text(a,Store.time(first.event.at),60,Ui.INK));Ui.space(card,16);
-            card.addView(Ui.button(a,a.getString(tied.size()>1?R.string.choose_routine:R.string.open_routine),Ui.INK,Ui.LIME,()->{
+            LinearLayout card=Ui.column(a);
+            card.addView(Ui.text(a,a.getString(R.string.next_alarm)+" · "+date(first.event.at),15,Ui.MUTED));
+            card.addView(Ui.clock(a,Store.time(first.event.at),64));
+            card.addView(Ui.bold(a,first.routine.name,22,Ui.TEXT));
+            if(tied.size()>1)card.addView(Ui.text(a,a.getString(R.string.more_routines,tied.size()-1),14,Ui.MUTED));
+            a.countdown=Ui.text(a,"",16,Ui.MUTED);
+            a.countdownAt=first.event.at;
+            card.addView(a.countdown);
+            Ui.space(card,16);
+            addReadiness(a,card);
+            card.addView(Ui.button(a,a.getString(tied.size()>1?R.string.choose_routine:R.string.open_routine),Ui.CARD,Ui.TEXT,()->{
                 if(tied.size()==1)a.openRoutine(first.routine.id);
                 else a.chooseRoutine(tied);
             }));page.addView(card);
@@ -84,11 +85,21 @@ final class TodayPage {
             }
             Ui.space(page,16);page.addView(Ui.button(a,a.getString(R.string.see_routines),Ui.CARD,Ui.TEXT,()->a.navigate(MainActivity.ROUTINES)));
         }
-        if(!a.notifications()||!Scheduler.allowed(a)||!a.fullscreen()){
-            Ui.space(page,20);LinearLayout warning=Ui.card(a,Ui.CARD);warning.addView(Ui.bold(a,"Completa la configurazione",17,Ui.ORANGE));Ui.space(warning,8);
-            warning.addView(Ui.text(a,"Consenti i permessi necessari per ricevere i richiami anche a schermo spento.",13,Ui.MUTED));Ui.space(warning,14);
-            warning.addView(Ui.button(a,"Controlla permessi ↗",0x12FFFFFF,Ui.TEXT,a::settings));page.addView(warning);
-        }
+        if(next.isEmpty())addReadiness(a,page);
+    }
+
+    private static void addReadiness(MainActivity a,LinearLayout parent){
+        String action;
+        SettingsPage.Target target;
+        if(!a.notifications()){action="Consenti le notifiche";target=SettingsPage.Target.NOTIFICATIONS;}
+        else if(!Scheduler.allowed(a)){action="Consenti le sveglie esatte";target=SettingsPage.Target.EXACT;}
+        else if(!a.fullscreen()){action="Consenti la sveglia a schermo intero";target=SettingsPage.Target.FULLSCREEN;}
+        else if(a.getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_ALARM)==0){
+            action="Volume sveglia a zero · Apri audio";target=SettingsPage.Target.SOUND;
+        }else return;
+        Ui.space(parent,8);
+        parent.addView(Ui.button(a,action,Ui.CARD,Ui.ORANGE,()->SettingsPage.open(a,target)));
+        Ui.space(parent,8);
     }
 
     private static LinearLayout weekendCard(MainActivity a){

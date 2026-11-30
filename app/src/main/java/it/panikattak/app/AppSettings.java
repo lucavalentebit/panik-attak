@@ -9,6 +9,16 @@ final class AppSettings {
     static boolean showStatus(Context c){return Store.prefs(c).getBoolean(STATUS,true);}
     static boolean showNames(Context c){return Store.prefs(c).getBoolean(LOCK_NAMES,false);}
     static void set(Context c,String key,boolean value){
+        if(NightRinger.ENABLED.equals(key)){
+            Store.prefs(c).edit().putBoolean(key,value).apply();
+            NightRinger.schedule(c);
+            return;
+        }
+        if(WakeAdaptation.ENABLED.equals(key)){
+            Store.prefs(c).edit().putBoolean(key,value).remove(WakeAdaptation.CACHE).apply();
+            if(value)WakeAdaptation.refresh(c);
+            return;
+        }
         if(!STATUS.equals(key)&&!LOCK_NAMES.equals(key))throw new IllegalArgumentException("Unknown setting");
         Store.prefs(c).edit().putBoolean(key,value).apply();SequenceStatus.refresh(c);
         // Refresh presentation only: do not restart playback or regenerate a puzzle.

@@ -60,7 +60,7 @@ public class TodayWidget extends AppWidgetProvider {
                             : context.getString(R.string.sequence_ends_at, Store.time(run.endAt));
                 }
                 for (SequenceStatus.Run active : runs) refreshAt = Math.min(refreshAt, active.endAt);
-            } else if (RoutineSchedule.freeWeekend(today, false, nextDay)) {
+            } else if (next == null && RoutineSchedule.freeWeekend(today, false, nextDay)) {
                 title = context.getString(R.string.good_weekend);
             } else if (next == null) {
                 title = context.getString(R.string.widget_no_attack);

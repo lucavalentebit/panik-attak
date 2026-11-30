@@ -28,14 +28,16 @@ public class AlarmActivity extends Activity {
     @Override public void onBackPressed(){Toast.makeText(this,R.string.alarm_hint,Toast.LENGTH_SHORT).show();}
     void updateWaiting(){if(waitingLabel!=null){int waiting=AlarmQueue.read(this).size()-1;waitingLabel.setText(getString(R.string.routines_waiting,Math.max(0,waiting)));waitingLabel.setVisibility(waiting>0?View.VISIBLE:View.GONE);}}
     void render(){
-        int phase=Store.prefs(this).getInt("activePhase",0);int accent=Ui.COLORS[phase];
-        LinearLayout page=Ui.shell(this,true);page.addView(Ui.bold(this,"ϟ  PANIK ATTAK",13,Ui.TEXT));Ui.space(page,20);
-        page.addView(Ui.bold(this,Store.name(this,routine),22,Ui.LIME));waitingLabel=Ui.text(this,"",13,Ui.MUTED);page.addView(waitingLabel);updateWaiting();Ui.space(page,12);
-        TextView badge=Ui.bold(this,AlarmQueue.activePhaseName(this,phase),15,accent);badge.setGravity(Gravity.CENTER);page.addView(badge);Ui.space(page,12);
-        TextView clock=Ui.text(this,Store.time(activeAt),58,Ui.TEXT);clock.setGravity(Gravity.CENTER);page.addView(clock);Ui.space(page,12);
-        page.addView(Ui.text(this,getString(R.string.alarm_hint),14,Ui.MUTED));Ui.space(page,18);
+        int phase=Store.prefs(this).getInt("activePhase",0);
+        LinearLayout page=Ui.shell(this,true);
+        page.addView(Ui.text(this,Store.time(activeAt)+"  ·  "+Store.name(this,routine),16,Ui.MUTED));
+        page.addView(Ui.bold(this,AlarmQueue.activePhaseName(this,phase),18,Ui.TEXT));
+        waitingLabel=Ui.text(this,"",14,Ui.MUTED);
+        page.addView(waitingLabel);
+        updateWaiting();
+        Ui.space(page,24);
         TextView dismiss=Ui.button(this,getString(R.string.dismiss_current),Ui.LIME,Ui.INK,()->{Scheduler.dismissCurrent(this,routine,activeAt,puzzle,solvedAnswer);refresh();});dismiss.setVisibility(View.GONE);
-        puzzleView=new PuzzleView(this,puzzle,answer->{solvedAnswer=answer;HabitHistory.current(this,"solved");dismiss.setVisibility(View.VISIBLE);});puzzleView.onWrong=()->HabitHistory.current(this,"wrong");page.addView(puzzleView);HabitHistory.current(this,"displayed");Ui.space(page,16);page.addView(dismiss);Ui.space(page,10);
+        puzzleView=new PuzzleView(this,puzzle,CameraGate.recallDeadline(this,routine,activeAt),answer->{solvedAnswer=answer;HabitHistory.current(this,"solved");dismiss.setVisibility(View.VISIBLE);});puzzleView.onWrong=()->HabitHistory.current(this,"wrong");page.addView(puzzleView);HabitHistory.current(this,"displayed");Ui.space(page,16);page.addView(dismiss);Ui.space(page,10);
         page.addView(Ui.button(this,getString(R.string.stop_morning),Ui.CARD,Ui.LILAC,()->startActivity(ChallengeActivity.intent(this,ChallengeActivity.MORNING))));
     }
 }

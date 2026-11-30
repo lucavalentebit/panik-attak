@@ -241,7 +241,6 @@ final class PhaseEditor {
     private static void apply(MainActivity a,Plan plan,int phase,BottomSheetDialog sheet){
         a.plan=plan;
         a.routinePhase=phase;
-        a.savePlan();
-        sheet.cancel();
+        if(a.savePlan())sheet.cancel();
     }
 }

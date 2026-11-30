@@ -39,7 +39,7 @@ final class Store {
         list.removeIf(r->r.id.equals(id));var e=prefs(c).edit().putString("routines",encode(list));
         if(selected(c).equals(id))e.putString("selectedRoutine",list.get(0).id);
         if(!DEFAULT.equals(id)){for(String k:prefs(c).getAll().keySet())if(k.startsWith("routine."+id+"."))e.remove(k);}
-        else for(String k:new String[]{"hour","minute","days","puzzleType","escalating","enabled","vibration","skip","ignored","ignoredDay","ignoredStart","phasePlan"})e.remove(k);
+        else for(String k:new String[]{"hour","minute","days","puzzleType","escalating","enabled","vibration","skip","ignored","ignoredDay","ignoredStart","phasePlan","cameraStart","cameraEnd"})e.remove(k);
         e.apply();return true;
     }
     static Plan plan(Context c){return plan(c,selected(c));}
@@ -70,7 +70,7 @@ final class Store {
         e.putInt(key(id,"hour"),p.hour).putInt(key(id,"minute"),p.minute).putInt(key(id,"days"),p.days).putInt(key(id,"puzzleType"),p.puzzleType).putBoolean(key(id,"escalating"),p.escalating);
         e.putString(key(id,"phasePlan"), encodePhases(p));
     }
-    private static String encodePhases(Plan plan) {
+    static String encodePhases(Plan plan) {
         JSONArray intervals = new JSONArray();
         try {
             for (int i = 0; i < plan.phaseCount(); i++) {
@@ -86,7 +86,7 @@ final class Store {
         }
     }
 
-    private static void readPhases(Plan plan, JSONObject value) throws JSONException {
+    static void readPhases(Plan plan, JSONObject value) throws JSONException {
         JSONArray rows = value.getJSONArray("intervals");
         if (rows.length() < 1 || rows.length() > Plan.MAX_PHASES) throw new JSONException("Invalid number of intervals");
         JSONObject states = value.getJSONObject("states");
@@ -116,8 +116,16 @@ final class Store {
         }
     }
 
-    static void save(Context c,Plan p){save(c,selected(c),p);}
-    static void save(Context c,String id,Plan p){if(!exists(c,id))throw new IllegalArgumentException("Missing routine");HabitHistory.runningEvent(c,id,"partial","recall");var e=prefs(c).edit();writePlan(e,id,p);e.apply();}
+    static boolean save(Context c,Plan p){return save(c,selected(c),p);}
+    static boolean save(Context c,String id,Plan p){
+        if(!exists(c,id))throw new IllegalArgumentException("Missing routine");
+        if(CameraGate.locked(c,id)&&CameraGate.introducesMath(plan(c,id),p))return false;
+        HabitHistory.runningEvent(c,id,"partial","recall");
+        var e=prefs(c).edit();
+        writePlan(e,id,p);
+        e.apply();
+        return true;
+    }
     static boolean enabled(Context c){return enabled(c,selected(c));}
     static boolean enabled(Context c,String id){return exists(c,id)&&prefs(c).getBoolean(key(id,"enabled"),false);}
     static void setEnabled(Context c,String id,boolean enabled){if(!exists(c,id))return;prefs(c).edit().putBoolean(key(id,"enabled"),enabled).apply();}

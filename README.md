@@ -1,20 +1,16 @@
 # ϟ Panik Attak
 
-### Il letto ha perso.
-
 Una sveglia Android che accompagna il risveglio con richiami progressivi e puzzle da risolvere. Crea routine diverse per lavoro, weekend o altre situazioni e tienile attive insieme, ognuna con i propri giorni e orari.
 
 **Android 8+ · In italiano · Offline · Nessun account · Nessuna pubblicità**
 
-[Scarica Alpha 6.2](https://github.com/lucavalentebit/panik-attak/releases/tag/v3.0-alpha.6.2) · [APK nella repository](Panik-Attak.apk) · [Dettagli tecnici](docs/TECHNICAL.md) · [Piano V3](docs/V3-PLAN.md)
+[Release e APK](https://github.com/lucavalentebit/panik-attak/releases) · [Novità dell’ultima alpha prima della beta](RELEASE-NOTES-alpha9.md) · [Dettagli tecnici](docs/TECHNICAL.md)
 
 ## Alpha 7 — Trova la posata come sfida della sveglia
 
 Nel dettaglio di una routine, **Puzzle della sequenza → Trova la posata** permette di usare la fotocamera per risolvere i richiami. L’app chiede una forchetta, un cucchiaio o un coltello casuale; dopo il riconoscimento torna alla sveglia e premi **Spegni solo questa**. Lo stesso tipo è disponibile per Ferma la mattina, pausa, modifica protetta e anteprime.
 
-La richiesta resta la stessa quando riprovi o ruoti il telefono. Se non puoi usare la fotocamera, scegli **Alternativa · Matematica difficile**: occorre comunque risolvere una sfida. Il suono continua finché il richiamo non viene chiuso. Le foto vengono elaborate sul telefono e non vengono salvate. La prova indipendente nelle Impostazioni resta disponibile. [Note Alpha 7](RELEASE-NOTES-alpha7.md) e [guida delle posate](docs/OBJECT-TEST.md).
-
-La compilazione Alpha 7 è pronta; la pubblicazione dell’APK aggiornabile dalla Alpha 6.2 richiede il suo keystore originale. Finché la firma non viene recuperata, il download e l’APK nella radice restano Alpha 6.2.
+La richiesta resta la stessa quando riprovi o ruoti il telefono. Per una sveglia reale, **Alternativa · Matematica difficile** si sblocca alla fine programmata della sequenza. Prima di quell’ora, anche fermare o modificare una sequenza che ha chiesto la fotocamera richiede la prova fotografica. Il suono continua finché il richiamo non viene chiuso. Le foto vengono elaborate sul telefono e non vengono salvate. La prova indipendente nelle Impostazioni resta disponibile. [Note Alpha 7](RELEASE-NOTES-alpha7.md) e [guida delle posate](docs/OBJECT-TEST.md).
 
 ## Novità di Alpha 6.2 — prova delle posate a caso
 
@@ -108,7 +104,11 @@ Le notifiche sono impostate come **in corso**, protette da “Cancella tutto”.
 
 Su Samsung, imposta la batteria dell’app su **Senza restrizioni**. Controlla che il volume Sveglia sia udibile e che Non disturbare consenta le sveglie.
 
-All’attivazione l’app riattiva anche la suoneria delle chiamate, almeno al 60%, conservando il filtro e le eccezioni di Non disturbare. Android può richiedere l’accesso dedicato. La pausa non rimette automaticamente il telefono in muto.
+All’attivazione l’app riattiva anche la suoneria delle chiamate, almeno al 60%, conservando il filtro e le eccezioni di Non disturbare. In alternativa, **Impostazioni → Suono → Suoneria temporanea alle 04:00** permette di rimandare il controllo alle 03:40. Dopo 20 minuti in muto o vibrazione, con Non disturbare in modalità prioritaria, la suoneria si attiva per le chiamate consentite. Torna alla modalità precedente 10 minuti dopo la fine dell’ultima sequenza programmata o dopo lo sblocco che la conclude in anticipo. Android richiede l’accesso a Non disturbare e può ritardare la consegna degli allarmi in risparmio energetico.
+
+**Impostazioni → Risveglio adattivo** usa lo storico locale per passare dalla matematica alla fotocamera in Panic Mode, per la stessa routine e fascia di mezz’ora. Considera fino agli ultimi otto giorni osservati nelle sei settimane precedenti. Il cambio scatta con almeno quattro giorni utili, di cui almeno tre e almeno il 60% con un richiamo ignorato o una risposta dopo 90 secondi. Serve il permesso Fotocamera.
+
+**Impostazioni → Backup e ripristino** salva routine, impostazioni e storico in un file che puoi importare dopo aver reinstallato. Android può ripristinare gli stessi dati automaticamente se il dispositivo dispone di un backup compatibile con la firma dell’app installata.
 
 Un telefono spento o un’app arrestata forzatamente non può suonare: riapri Panik Attak dopo un arresto forzato.
 

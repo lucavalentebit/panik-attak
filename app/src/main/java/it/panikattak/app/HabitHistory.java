@@ -18,6 +18,7 @@ final class HabitHistory {
     static final ExecutorService IO=Executors.newSingleThreadExecutor();
     // Instrumentation uses separate databases, never the user's history.
     static String testNamespace="";
+    static long adaptationRevision;
     static boolean enabled(Context c){return Store.prefs(c).getBoolean(ENABLED,true);}
     static int retention(Context c){return Store.prefs(c).getInt(RETENTION,365);}
     static boolean unlocked(Context c){return c.getSystemService(UserManager.class).isUserUnlocked();}
@@ -60,7 +61,9 @@ final class HabitHistory {
     }
     static void record(Context c,AlarmQueue.Entry e,String kind,String purpose){
         if(e==null||e.test||!enabled(c)||purpose.equals("preview")||purpose.equals("edit"))return;
-        try{append(c,event(c,e,kind,purpose),kind.equals("wrong"));}catch(RuntimeException failure){failed(c,failure);}
+        try{append(c,event(c,e,kind,purpose),kind.equals("wrong"));
+            if(kind.equals("dismissed")||kind.equals("stop"))WakeAdaptation.refresh(c);
+        }catch(RuntimeException failure){failed(c,failure);}
     }
     static void current(Context c,String kind){try{List<AlarmQueue.Entry> queue=AlarmQueue.read(c);if(!queue.isEmpty())record(c,queue.get(0),kind,"recall");}catch(RuntimeException failure){failed(c,failure);}}
     static AlarmQueue.Entry running(Context c,String id){
@@ -90,25 +93,39 @@ final class HabitHistory {
             from.delete("events",null,null);prune(from,retention(c));prune(to,retention(c));
         }catch(RuntimeException failure){failed(c,failure);}
     }
-    static void maintenance(Context c){Context app=c.getApplicationContext();IO.execute(()->drain(app));}
+    static void maintenance(Context c){Context app=c.getApplicationContext();IO.execute(()->drain(app));WakeAdaptation.refresh(app);}
     static void prune(SQLiteDatabase db,int days){long cutoff=System.currentTimeMillis()-days*86400000L;db.delete("events","start<?",new String[]{Long.toString(cutoff)});}
-    static List<HabitStats.Event> events(Context c){
+    static List<HabitStats.Event> events(Context c){return events(c,0);}
+    static synchronized List<HabitStats.Event> events(Context c,long since){
         drain(c);List<HabitStats.Event> events=new ArrayList<>();if(!unlocked(c))return events;
-        try(Database helper=new Database(c,false);Cursor rows=helper.getReadableDatabase().query("events",new String[]{"data"},null,null,null,null,"rowid")){while(rows.moveToNext())events.add(decode(rows.getString(0)));}
+        try(Database helper=new Database(c,false);Cursor rows=helper.getReadableDatabase().query("events",new String[]{"data"},"start>=?",new String[]{Long.toString(since)},null,null,"rowid")){while(rows.moveToNext())events.add(decode(rows.getString(0)));}
         return events;
+    }
+    static synchronized void importEvents(Context c,List<HabitStats.Event> events){
+        try(Database helper=new Database(c,false)){
+            SQLiteDatabase db=helper.getWritableDatabase();
+            db.beginTransaction();
+            try{
+                for(var event:events)insert(db,event,false);
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
     }
     static synchronized void setEnabled(Context c,boolean value){
         if(value==enabled(c))return;
         if(!value)for(SequenceStatus.Run run:SequenceStatus.read(c).values())runningEvent(c,run.routine,"partial","recall");
-        Store.prefs(c).edit().putBoolean(ENABLED,value).putLong(SINCE,System.currentTimeMillis()).commit();
+        adaptationRevision++;
+        Store.prefs(c).edit().remove(WakeAdaptation.CACHE).putBoolean(ENABLED,value).putLong(SINCE,System.currentTimeMillis()).commit();
         drain(c);
+        WakeAdaptation.refresh(c);
     }
-    static synchronized void retain(Context c,int days){if(days!=30&&days!=90&&days!=365)throw new IllegalArgumentException("Invalid retention");Store.prefs(c).edit().putInt(RETENTION,days).commit();drain(c);}
+    static synchronized void retain(Context c,int days){if(days!=30&&days!=90&&days!=365)throw new IllegalArgumentException("Invalid retention");adaptationRevision++;Store.prefs(c).edit().remove(WakeAdaptation.CACHE).putInt(RETENTION,days).commit();drain(c);WakeAdaptation.refresh(c);}
     static synchronized void erase(Context c){
         // Serializes with import and appends: pending pre-erasure events cannot reappear.
         try(Database outbox=new Database(c,true);Database history=new Database(c,false)){
             outbox.getWritableDatabase().delete("events",null,null);history.getWritableDatabase().delete("events",null,null);
-            Store.prefs(c).edit().putLong(SINCE,System.currentTimeMillis()).putBoolean(ERROR,false).remove("history.lastGap").commit();
+            adaptationRevision++;
+            Store.prefs(c).edit().putLong(SINCE,System.currentTimeMillis()).putBoolean(ERROR,false).remove(WakeAdaptation.CACHE).remove("history.lastGap").commit();
         }
     }
 }
