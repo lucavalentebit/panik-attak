@@ -13,12 +13,14 @@ final class Store {
     }
     static List<Routine> routines(Context c){
         String raw=prefs(c).getString("routines",null);ArrayList<Routine> result=new ArrayList<>();
-        if(raw!=null)try{JSONArray list=new JSONArray(raw);for(int i=0;i<list.length();i++){JSONObject o=list.getJSONObject(i);result.add(new Routine(o.getString("id"),o.getString("name")));}}catch(JSONException e){throw new IllegalStateException("Cannot read routines",e);}
+        if(raw!=null)try{JSONArray list=new JSONArray(raw);for(int i=0;i<list.length();i++){JSONObject o=list.getJSONObject(i);String id=o.getString("id");String fallback=c.getString(R.string.default_routine);
+            String name=HabitHistory.unlocked(c)&&PrivateLabels.generation(c)==null?o.optString("name",fallback):PrivateLabels.read(c,id).optString("name",fallback);
+            result.add(new Routine(id,name));}}catch(JSONException e){throw new IllegalStateException("Cannot read routines",e);}
         // Legacy values stay in place: upgrading never replaces the user's schedule.
         if(result.isEmpty())result.add(new Routine(DEFAULT,c.getString(R.string.default_routine)));
         return result;
     }
-    static String encode(List<Routine> list){JSONArray array=new JSONArray();try{for(Routine r:list)array.put(new JSONObject().put("id",r.id).put("name",r.name));}catch(JSONException e){throw new IllegalStateException(e);}return array.toString();}
+    static String encode(List<Routine> list){JSONArray array=new JSONArray();try{for(Routine r:list)array.put(new JSONObject().put("id",r.id));}catch(JSONException e){throw new IllegalStateException(e);}return array.toString();}
     static boolean exists(Context c,String id){for(Routine r:routines(c))if(r.id.equals(id))return true;return false;}
     static String selected(Context c){String id=prefs(c).getString("selectedRoutine",DEFAULT);return exists(c,id)?id:routines(c).get(0).id;}
     static String activeRoutine(Context c){return prefs(c).getString("activeRoutine",DEFAULT);}
@@ -29,10 +31,11 @@ final class Store {
     static String create(Context c,String name,boolean duplicate){
         name=checkedName(name);if(!nameAvailable(c,name,""))throw new IllegalArgumentException("Duplicate name");
         String source=selected(c),id=UUID.randomUUID().toString();Plan p=duplicate?plan(c,source):new Plan();List<Routine> list=routines(c);list.add(new Routine(id,name));
+        PrivateLabels.save(c,id,name,p.customStates);
         var e=prefs(c).edit().putString("routines",encode(list)).putString("selectedRoutine",id);writePlan(e,id,p);e.putBoolean(key(id,"enabled"),false).putBoolean(key(id,"vibration"),!duplicate||vibration(c,source)).apply();return id;
     }
     static void rename(Context c,String id,String name){
-        name=checkedName(name);if(!nameAvailable(c,name,id))throw new IllegalArgumentException("Duplicate name");List<Routine> list=routines(c);for(int i=0;i<list.size();i++)if(list.get(i).id.equals(id))list.set(i,new Routine(id,name));prefs(c).edit().putString("routines",encode(list)).apply();
+        name=checkedName(name);if(!nameAvailable(c,name,id))throw new IllegalArgumentException("Duplicate name");PrivateLabels.save(c,id,name,plan(c,id).customStates);
     }
     static boolean delete(Context c,String id){
         List<Routine> list=routines(c);if(list.size()==1||!exists(c,id)||enabled(c,id)||AlarmQueue.contains(c,id))return false;
@@ -40,7 +43,10 @@ final class Store {
         if(selected(c).equals(id))e.putString("selectedRoutine",list.get(0).id);
         if(!DEFAULT.equals(id)){for(String k:prefs(c).getAll().keySet())if(k.startsWith("routine."+id+"."))e.remove(k);}
         else for(String k:new String[]{"hour","minute","days","puzzleType","escalating","enabled","vibration","skip","ignored","ignoredDay","ignoredStart","phasePlan","cameraStart","cameraEnd"})e.remove(k);
-        e.apply();return true;
+        e.apply();
+        String generation=PrivateLabels.generation(c);
+        if(generation!=null&&HabitHistory.unlocked(c))PrivateLabels.prefs(c).edit().remove(generation+"/"+id).apply();
+        return true;
     }
     static Plan plan(Context c){return plan(c,selected(c));}
     static Plan plan(Context c,String id){
@@ -48,7 +54,11 @@ final class Store {
         String phases = s.getString(key(id,"phasePlan"), null);
         if (phases != null) {
             try {
-                readPhases(p, new JSONObject(phases));
+                JSONObject data=new JSONObject(phases);
+                readPhases(p, data);
+                JSONObject names=PrivateLabels.read(c,id).optJSONObject("states");
+                if(names!=null)for(String state:p.customStates.keySet())p.customStates.put(state,names.optString(state,p.customStates.get(state)));
+                else if(!HabitHistory.unlocked(c))for(String state:p.customStates.keySet())p.customStates.put(state,c.getString(R.string.alarm_public_title));
                 if (p.valid()) return p;
             } catch (JSONException | IllegalArgumentException invalid) {
                 android.util.Log.w("PanikAttak", "Cannot read routine intervals", invalid);
@@ -68,9 +78,12 @@ final class Store {
     static void writePlan(android.content.SharedPreferences.Editor e,String id,Plan p){
         if(!p.valid())throw new IllegalArgumentException("Invalid plan");
         e.putInt(key(id,"hour"),p.hour).putInt(key(id,"minute"),p.minute).putInt(key(id,"days"),p.days).putInt(key(id,"puzzleType"),p.puzzleType).putBoolean(key(id,"escalating"),p.escalating);
-        e.putString(key(id,"phasePlan"), encodePhases(p));
+        e.putString(key(id,"phasePlan"), encodePhases(p,false));
     }
     static String encodePhases(Plan plan) {
+        return encodePhases(plan,true);
+    }
+    private static String encodePhases(Plan plan, boolean includeLabels) {
         JSONArray intervals = new JSONArray();
         try {
             for (int i = 0; i < plan.phaseCount(); i++) {
@@ -78,8 +91,11 @@ final class Store {
                         .put("duration", plan.durations[i]).put("cadence", plan.intervals[i])
                         .put("fixed", plan.fixed[i]).put("time", plan.fixedMinutes[i]));
             }
+            JSONObject states = new JSONObject();
+            int index=1;
+            for(var state:plan.customStates.entrySet())states.put(state.getKey(),includeLabels?state.getValue():"Fase "+index++);
             return new JSONObject().put("intervals", intervals)
-                    .put("states", new JSONObject(plan.customStates))
+                    .put("states", states)
                     .put("puzzles", new JSONObject(plan.statePuzzles)).toString();
         } catch (JSONException impossible) {
             throw new IllegalStateException("Cannot write routine intervals", impossible);
@@ -120,6 +136,8 @@ final class Store {
     static boolean save(Context c,String id,Plan p){
         if(!exists(c,id))throw new IllegalArgumentException("Missing routine");
         if(CameraGate.locked(c,id)&&CameraGate.introducesMath(plan(c,id),p))return false;
+        if(!p.valid())throw new IllegalArgumentException("Invalid plan");
+        PrivateLabels.save(c,id,name(c,id),p.customStates);
         HabitHistory.runningEvent(c,id,"partial","recall");
         var e=prefs(c).edit();
         writePlan(e,id,p);

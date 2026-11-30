@@ -40,6 +40,25 @@ final class CameraGate {
         return System.currentTimeMillis() < deadline(c, routine);
     }
 
+    static boolean available(Context c){
+        return c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+                &&c.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean usesCamera(Plan plan) {
+        if(plan.puzzleType==Puzzle.CAMERA)return true;
+        return plan.statePuzzles.containsValue(Puzzle.CAMERA);
+    }
+
+    static boolean introducesCamera(Plan before,Plan after) {
+        if(after.puzzleType==Puzzle.CAMERA&&before.puzzleType!=Puzzle.CAMERA)return true;
+        for(var choice:after.statePuzzles.entrySet()){
+            if(choice.getValue()==Puzzle.CAMERA
+                    &&before.statePuzzles.getOrDefault(choice.getKey(),before.puzzleType)!=Puzzle.CAMERA)return true;
+        }
+        return false;
+    }
+
     static boolean introducesMath(Plan before, Plan after) {
         if (before.puzzleType != Puzzle.MATH && after.puzzleType == Puzzle.MATH) return true;
         for (String state : after.states()) {

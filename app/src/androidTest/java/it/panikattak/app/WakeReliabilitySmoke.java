@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class WakeReliabilitySmoke extends Instrumentation {
     private static final String NAME = "Backup emulator";
-    private static final String EVENT_ID = "backup-emulator-delivery";
+    private String eventId;
     private String mode;
     private int checks;
 
@@ -40,6 +40,7 @@ public final class WakeReliabilitySmoke extends Instrumentation {
                 case "ringer": ringer(c); break;
                 case "adaptive": adaptive(c); break;
                 case "portable": portable(c); break;
+                case "migration": migration(c); break;
                 default: throw new IllegalArgumentException(mode);
             }
             result.putString("stream", "PASS " + mode + " (" + checks + " checks)\n");
@@ -70,16 +71,18 @@ public final class WakeReliabilitySmoke extends Instrumentation {
         prefs.edit().putBoolean(HabitHistory.ENABLED, true).putBoolean(WakeAdaptation.ENABLED, true)
                 .putLong("next", 42L).putLong("night.target", 42L).putLong("cameraEnd", 42L).commit();
         HabitStats.Event event = new HabitStats.Event();
-        event.id = EVENT_ID;
-        event.session = Store.DEFAULT + ":backup-fixture";
+
         event.routine = Store.DEFAULT;
         event.name = NAME;
         event.kind = "delivered";
         event.start = event.wall = event.scheduled = System.currentTimeMillis() - 60_000L;
+        event.session = Store.DEFAULT + ":" + event.start;
+        event.id = event.session + ":" + event.scheduled + ":recall:delivered";
+        eventId = event.id;
         event.zone = ZoneId.systemDefault().getId();
         event.phase = Plan.PANIC;
         HabitHistory.append(c, event, false);
-        check(HabitHistory.events(c).stream().anyMatch(row -> row.id.equals(EVENT_ID)), "fixture written to SQLite");
+        check(HabitHistory.events(c).stream().anyMatch(row -> row.id.equals(eventId)), "fixture written to SQLite");
     }
 
     private void verify(Context c) {
@@ -90,7 +93,7 @@ public final class WakeReliabilitySmoke extends Instrumentation {
         var prefs = Store.prefs(c);
         check(!prefs.contains("next") && !prefs.contains("night.target") && !prefs.contains("cameraEnd"),
                 "transient alarm state discarded");
-        check(HabitHistory.events(c).stream().filter(row -> row.id.equals(EVENT_ID)).count() == 1,
+        check(HabitHistory.events(c).stream().filter(row -> row.name.equals(NAME)&&row.kind.equals("delivered")).count() == 1,
                 "one history event restored");
     }
 
@@ -99,21 +102,86 @@ public final class WakeReliabilitySmoke extends Instrumentation {
         var prefs = Store.prefs(c);
         try {
             seed(c);
-            File file = new File(c.getCacheDir(), "wake-reliability-backup.json");
+            File file = new File(c.getCacheDir(), "wake-reliability-backup.panik");
             Uri uri = Uri.fromFile(file);
-            AppBackup.write(c, uri, AppBackup.configuration(c));
+            char[] phrase="Sole valle lampada alba".toCharArray();
+            var config=AppBackup.configuration(c);
+            AppBackup.write(c,uri,config,true,phrase);
+            byte[] encrypted=AppBackup.readDocument(c,uri);
+            check(BackupCipher.encrypted(encrypted),"encrypted format has a versioned envelope");
+            check(!new String(encrypted,java.nio.charset.StandardCharsets.ISO_8859_1).contains(NAME),"routine label is not in cleartext");
+            var data=AppBackup.read(encrypted,phrase,false);
+            check(data.events().size()==1,"archive authenticates and decodes");
+            byte[] legacy=AppBackup.payload(c,AppBackup.configuration(c),false);
+            reject(()->AppBackup.read(legacy,new char[0],false),"legacy requires confirmation");
+            check(AppBackup.read(legacy,new char[0],true).events().isEmpty(),"settings-only copy contains no history");
+            reject(()->AppBackup.read(encrypted,"Frase diversa da quella originale".toCharArray(),false),"wrong phrase");
+            byte[] changed=encrypted.clone();
+            changed[changed.length-1]^=1;
+            reject(()->AppBackup.read(changed,phrase,false),"modified tag or ciphertext");
+            reject(()->AppBackup.read(java.util.Arrays.copyOf(encrypted,encrypted.length-1),phrase,false),"truncated file");
+            check(!Store.prefs(c).getString("routines","").contains(NAME),"device-protected preferences contain no routine name");
             HabitHistory.erase(c);
-            prefs.edit().clear().commit();
-            var data = AppBackup.read(c, uri);
-            AppBackup.restoreSettings(c, data);
-            HabitHistory.importEvents(c, data.events());
-            HabitHistory.importEvents(c, data.events());
+            Store.rename(c,Store.DEFAULT,"Before restore");
+            var staged=AppBackup.prepare(c,data,true,false);
+            check(HabitHistory.events(c).isEmpty()&&Store.name(c,Store.DEFAULT).equals("Before restore"),
+                    "staging does not replace the old routine or reveal imported events");
+            var prefsAfterStage=Store.prefs(c);
+            prefsAfterStage.edit().putBoolean("ringing",true).commit();
+            reject(()->AppBackup.apply(c,staged),"restore during an active recall");
+            AlarmQueue.clear(c);
+            HabitHistory.erase(c);
+            reject(()->AppBackup.apply(c,staged),"erasing history invalidates pending restore");
+            AppBackup.discard(c,staged);
+            var prepared=AppBackup.prepare(c,data,true,false);
+            AppBackup.apply(c,prepared);
             verify(c);
+            AppBackup.apply(c,AppBackup.prepare(c,data,true,false));
+            verify(c);
+            file.delete();
         } finally {
             HabitHistory.erase(c);
             HabitHistory.testNamespace = "";
             prefs.edit().clear().commit();
         }
+    }
+
+    private void migration(Context c) throws Exception {
+        var prefs=Store.prefs(c);
+        prefs.edit().clear().commit();
+        try{
+            HabitHistory.preparePreferences(c);
+            check(!HabitHistory.enabled(c)&&HabitHistory.retention(c)==90,"new installations ask before collecting history");
+            prefs.edit().clear().putLong(HabitHistory.SINCE,42L).putInt(HabitHistory.RETENTION,30)
+                    .putString("routines","[{\"id\":\"default\",\"name\":\"Mattina privata\"}]").commit();
+            var plan=new Plan();
+            plan.hour=8;
+            plan.minute=37;
+            plan.customStates.put("private-state","Nome fase privato");
+            plan.setState(0,"private-state");
+            prefs.edit().putInt("hour",plan.hour).putInt("minute",plan.minute)
+                    .putString("phasePlan",Store.encodePhases(plan)).commit();
+            HabitHistory.preparePreferences(c);
+            PrivateLabels.migrate(c);
+            check(HabitHistory.enabled(c)&&HabitHistory.retention(c)==30,"existing history choices survive migration");
+            check(Store.name(c,Store.DEFAULT).equals("Mattina privata"),"routine label migrated");
+            check(Store.plan(c).phaseName(0).equals("Nome fase privato"),"custom phase label migrated");
+            check(Store.plan(c).hour==8&&Store.plan(c).minute==37,"routine schedule migrated");
+            check(prefs.getAll().values().stream().noneMatch(v->v.toString().contains("Mattina privata")||v.toString().contains("Nome fase privato")),
+                    "device-protected snapshot excludes names");
+        }finally{
+            String generation=PrivateLabels.generation(c);
+            prefs.edit().clear().commit();
+            PrivateLabels.discard(c,generation);
+        }
+    }
+
+    private interface Operation { void run() throws Exception; }
+
+    private void reject(Operation operation,String description) throws Exception {
+        boolean rejected=false;
+        try{operation.run();}catch(java.io.IOException | java.security.GeneralSecurityException expected){rejected=true;}
+        check(rejected,description);
     }
 
     private void adaptive(Context c) throws Exception {

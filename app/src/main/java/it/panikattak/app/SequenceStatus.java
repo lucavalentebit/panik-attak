@@ -24,12 +24,12 @@ final class SequenceStatus {
     }
     static LinkedHashMap<String,Run> read(Context c){
         LinkedHashMap<String,Run> runs=new LinkedHashMap<>();
-        try{JSONArray a=new JSONArray(Store.prefs(c).getString(KEY,"[]"));for(int n=0;n<a.length();n++){JSONObject o=a.getJSONObject(n);Run r=new Run(o.getString("routine"),o.getLong("start"),o.getLong("lastAt"),o.getInt("phase"),o.optString("phaseName",AlarmQueue.legacyName(o.getInt("phase"))));runs.put(r.routine,r);}}
+        try{JSONArray a=new JSONArray(Store.prefs(c).getString(KEY,"[]"));for(int n=0;n<a.length();n++){JSONObject o=a.getJSONObject(n);Run r=new Run(o.getString("routine"),o.getLong("start"),o.getLong("lastAt"),o.getInt("phase"),AlarmQueue.displayPhase(c,o.getString("routine"),o.getLong("start"),o.getLong("lastAt"),o.getInt("phase"),false));runs.put(r.routine,r);}}
         catch(JSONException e){Log.e("PanikAttak","Cannot restore sequence status",e);}
         return runs;
     }
     static void write(Context c,Collection<Run> runs){
-        JSONArray a=new JSONArray();try{for(Run r:runs)a.put(new JSONObject().put("routine",r.routine).put("start",r.start).put("lastAt",r.lastAt).put("phase",r.phase).put("phaseName",r.phaseName));}catch(JSONException e){throw new IllegalStateException(e);}
+        JSONArray a=new JSONArray();try{for(Run r:runs)a.put(new JSONObject().put("routine",r.routine).put("start",r.start).put("lastAt",r.lastAt).put("phase",r.phase));}catch(JSONException e){throw new IllegalStateException(e);}
         String value=a.toString();if(!value.equals(Store.prefs(c).getString(KEY,"[]")))Store.prefs(c).edit().putString(KEY,value).commit();
     }
     static void delivered(Context c,String id,long start,long at,int phase){
@@ -57,6 +57,12 @@ final class SequenceStatus {
             if(!r.ringing&&r.endAt<=now){HabitHistory.runningEvent(c,r.routine,"interrupted","recall");iterator.remove();}
         }
         write(c,runs.values());return new ArrayList<>(runs.values());
+    }
+    static void scrubLabels(Context c,android.content.SharedPreferences.Editor edit){
+        JSONArray rows=new JSONArray();
+        try{for(var run:read(c).values())rows.put(new JSONObject().put("routine",run.routine).put("start",run.start).put("lastAt",run.lastAt).put("phase",run.phase));}
+        catch(JSONException invalid){throw new IllegalStateException(invalid);}
+        edit.putString(KEY,rows.toString());
     }
     static void refresh(Context c){
         // Status must never block delivery, dismissal or scheduling of an actual alarm.

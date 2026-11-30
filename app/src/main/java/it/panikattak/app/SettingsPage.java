@@ -92,6 +92,9 @@ final class SettingsPage {
         LinearLayout backup=section(a,page,R.string.backup_section);
         backup.addView(Ui.text(a,a.getString(R.string.backup_hint),12,Ui.MUTED));
         Ui.space(backup,12);
+        toggle(a,backup,R.string.backup_cloud_history,R.string.backup_cloud_history_hint,AppBackup.CLOUD_HISTORY,
+                Store.prefs(a).getBoolean(AppBackup.CLOUD_HISTORY,false));
+        Ui.space(backup,12);
         backup.addView(Ui.button(a,a.getString(R.string.backup_export),Ui.LIME,Ui.INK,()->a.chooseBackup(true)));
         Ui.space(backup,8);
         backup.addView(Ui.button(a,a.getString(R.string.backup_restore),Ui.BG,Ui.TEXT,()->a.chooseBackup(false)));

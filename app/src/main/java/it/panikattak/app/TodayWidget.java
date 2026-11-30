@@ -53,7 +53,9 @@ public class TodayWidget extends AppWidgetProvider {
                 detail = context.getString(R.string.recall_pending);
             } else if (!runs.isEmpty()) {
                 SequenceStatus.Run run = runs.get(0);
-                title = runs.size() == 1 ? context.getString(R.string.sequence_running, Store.name(context, run.routine))
+                title = runs.size() == 1 ? (AppSettings.showNames(context)&&HabitHistory.unlocked(context)
+                        ? context.getString(R.string.sequence_running, Store.name(context, run.routine))
+                        : context.getString(R.string.sequence_generic))
                         : context.getString(R.string.sequences_running, runs.size());
                 if (runs.size() == 1) {
                     detail = run.nextAt > 0 ? context.getString(R.string.recall_at, Store.time(run.nextAt))
