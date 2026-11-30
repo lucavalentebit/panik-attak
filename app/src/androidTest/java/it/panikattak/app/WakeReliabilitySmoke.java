@@ -39,7 +39,8 @@ public final class WakeReliabilitySmoke extends Instrumentation {
                 case "restore": verify(c); break;
                 case "ringer": ringer(c); break;
                 case "adaptive": adaptive(c); break;
-                case "portable": portable(c); break;
+                case "portable": portable(c,true); break;
+                case "restore-stage": portable(c,false); break;
                 case "migration": migration(c); break;
                 default: throw new IllegalArgumentException(mode);
             }
@@ -97,29 +98,35 @@ public final class WakeReliabilitySmoke extends Instrumentation {
                 "one history event restored");
     }
 
-    private void portable(Context c) throws Exception {
-        HabitHistory.testNamespace = "backup-test-";
+    private void portable(Context c,boolean crypto) throws Exception {
+        HabitHistory.testNamespace = "backup-test-"+java.util.UUID.randomUUID()+"-";
         var prefs = Store.prefs(c);
         try {
+            prefs.edit().clear().commit();
             seed(c);
-            File file = new File(c.getCacheDir(), "wake-reliability-backup.panik");
+            File file = new File(c.getCacheDir(), HabitHistory.testNamespace+"archive.panik");
             Uri uri = Uri.fromFile(file);
             char[] phrase="Sole valle lampada alba".toCharArray();
-            var config=AppBackup.configuration(c);
-            AppBackup.write(c,uri,config,true,phrase);
-            byte[] encrypted=AppBackup.readDocument(c,uri);
-            check(BackupCipher.encrypted(encrypted),"encrypted format has a versioned envelope");
-            check(!new String(encrypted,java.nio.charset.StandardCharsets.ISO_8859_1).contains(NAME),"routine label is not in cleartext");
-            var data=AppBackup.read(encrypted,phrase,false);
-            check(data.events().size()==1,"archive authenticates and decodes");
+            AppBackup.Data data;
+            if(crypto){
+                var config=AppBackup.configuration(c);
+                AppBackup.write(c,uri,config,true,phrase);
+                byte[] encrypted=AppBackup.readDocument(c,uri);
+                check(BackupCipher.encrypted(encrypted),"encrypted format has a versioned envelope");
+                check(!new String(encrypted,java.nio.charset.StandardCharsets.ISO_8859_1).contains(NAME),"routine label is not in cleartext");
+                data=AppBackup.read(encrypted,phrase,false);
+                check(data.events().size()==1,"archive authenticates and decodes");
+                reject(()->AppBackup.read(encrypted,"Frase diversa da quella originale".toCharArray(),false),"wrong phrase");
+                byte[] changed=encrypted.clone();
+                changed[changed.length-1]^=1;
+                reject(()->AppBackup.read(changed,phrase,false),"modified tag or ciphertext");
+                reject(()->AppBackup.read(java.util.Arrays.copyOf(encrypted,encrypted.length-1),phrase,false),"truncated file");
+            }else{
+                data=AppBackup.read(AppBackup.payload(c,AppBackup.configuration(c),true),new char[0],true);
+            }
             byte[] legacy=AppBackup.payload(c,AppBackup.configuration(c),false);
             reject(()->AppBackup.read(legacy,new char[0],false),"legacy requires confirmation");
             check(AppBackup.read(legacy,new char[0],true).events().isEmpty(),"settings-only copy contains no history");
-            reject(()->AppBackup.read(encrypted,"Frase diversa da quella originale".toCharArray(),false),"wrong phrase");
-            byte[] changed=encrypted.clone();
-            changed[changed.length-1]^=1;
-            reject(()->AppBackup.read(changed,phrase,false),"modified tag or ciphertext");
-            reject(()->AppBackup.read(java.util.Arrays.copyOf(encrypted,encrypted.length-1),phrase,false),"truncated file");
             check(!Store.prefs(c).getString("routines","").contains(NAME),"device-protected preferences contain no routine name");
             HabitHistory.erase(c);
             Store.rename(c,Store.DEFAULT,"Before restore");

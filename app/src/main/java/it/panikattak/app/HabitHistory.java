@@ -32,6 +32,8 @@ final class HabitHistory {
             var edit=prefs.edit().putBoolean(ENABLED,previousUser).putInt(RETENTION,retention(c));
             if(previousUser)edit.putBoolean(INTRO,true);
             edit.commit();
+        }else if(prefs.contains(SINCE)&&!prefs.contains(INTRO)){
+            prefs.edit().putBoolean(INTRO,true).apply();
         }
         if(prefs.contains(WakeAdaptation.CACHE))WakeAdaptation.invalidate(c);
     }
