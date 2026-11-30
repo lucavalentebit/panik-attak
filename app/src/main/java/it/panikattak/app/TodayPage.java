@@ -37,6 +37,14 @@ final class TodayPage {
         LocalDate today=Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
         page.addView(Ui.bold(a,a.getString(R.string.page_today),28,Ui.TEXT));Ui.space(page,6);
         page.addView(Ui.text(a,today.format(DateTimeFormatter.ofPattern("EEEE d MMMM",Locale.ITALIAN)),14,Ui.MUTED));Ui.space(page,24);
+        if(Store.prefs(a).getBoolean(AppBackup.CAMERA_PAUSED,false)){
+            page.addView(Ui.text(a,a.getString(R.string.backup_camera_paused),15,Ui.ORANGE));
+            page.addView(Ui.button(a,a.getString(R.string.see_routines),Ui.CARD,Ui.TEXT,()->{
+                Store.prefs(a).edit().remove(AppBackup.CAMERA_PAUSED).apply();
+                a.navigate(MainActivity.ROUTINES);
+            }));
+            Ui.space(page,16);
+        }
         List<SequenceStatus.Run> runs=SequenceStatus.current(a,now);
         if(!runs.isEmpty()){
             long nextEnd=Long.MAX_VALUE;

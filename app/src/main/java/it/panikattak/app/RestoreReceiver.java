@@ -7,6 +7,7 @@ public class RestoreReceiver extends BroadcastReceiver {
             for(SequenceStatus.Run run:SequenceStatus.read(c).values())HabitHistory.runningEvent(c,run.routine,"interrupted","recall");AlarmQueue.clear(c);
         }
         if(Intent.ACTION_TIME_CHANGED.equals(i.getAction())||Intent.ACTION_TIMEZONE_CHANGED.equals(i.getAction()))for(SequenceStatus.Run run:SequenceStatus.read(c).values())HabitHistory.runningEvent(c,run.routine,"partial","recall");
+        if(Store.prefs(c).contains(WakeAdaptation.CACHE))WakeAdaptation.invalidate(c);
         PrivateLabels.migrate(c);
         NightRinger.recover(c);
         if(!AppBackup.recoverSchedule(c))Scheduler.schedule(c);

@@ -30,6 +30,7 @@ final class AppBackup {
     private static final int VERSION = 1;
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     static final String CLOUD_HISTORY = "backup.includeHistory";
+    static final String CAMERA_PAUSED = "backup.cameraPaused";
     static final String REARM = "it.panikattak.REARM_RESTORED_ALARMS";
     private static final String REARM_PENDING = "backup.rearmPending";
     private static final Set<String> KINDS = set("delivered","displayed","solved","dismissed","stop",
@@ -279,14 +280,19 @@ final class AppBackup {
                 edit.remove(key);
         }
         List<Store.Routine> identities=new ArrayList<>();
+        boolean pausedCamera=false;
         for(Routine row:data.routines){
             String id=row.identity.id;
             identities.add(row.identity);
             Store.writePlan(edit,id,row.plan);
-            edit.putBoolean(Store.key(id,"enabled"),canArm(c,row));
+            boolean armed=canArm(c,row);
+            pausedCamera|=row.enabled&&!armed;
+            edit.putBoolean(Store.key(id,"enabled"),armed);
             edit.putBoolean(Store.key(id,"vibration"),row.vibration);
         }
         edit.putString(HabitHistory.RESTORE_ID,prepared.id);
+        if(pausedCamera&&prepared.system)edit.putBoolean(CAMERA_PAUSED,true);
+        else edit.remove(CAMERA_PAUSED);
         if (prepared.system) edit.putBoolean(CLOUD_HISTORY,prepared.includeHistory);
         if (prepared.system || prepared.includeHistory) {
             edit.putBoolean(HabitHistory.INTRO,true).putBoolean(HabitHistory.ENABLED,data.history)

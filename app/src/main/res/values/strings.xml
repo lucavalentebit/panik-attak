@@ -146,6 +146,7 @@
     <string name="backup_file_error">Operazione di backup non riuscita.</string>
     <string name="backup_auth_failed">Frase errata o archivio danneggiato. Seleziona di nuovo la copia per riprovare.</string>
     <string name="backup_include_history">Unisci lo storico della copia (%1$d eventi)</string>
+    <string name="backup_camera_paused">Alcune routine ripristinate sono in pausa. Controlla il permesso fotocamera prima di riattivarle.</string>
     <string name="backup_cloud_history">Includi lo storico nel backup Android</string>
     <string name="backup_cloud_history_hint">Aggiunge lo storico alle prossime copie protette di Android. Le copie già create dipendono dalle impostazioni di backup del telefono.</string>
     <string name="night_ringer_title">Suoneria temporanea alle 04:00</string>
