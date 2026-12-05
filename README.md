@@ -116,6 +116,8 @@ Un telefono spento o un’app arrestata forzatamente non può suonare: riapri Pa
 
 Java 17 · Android nativo · Material Components · Gradle Wrapper
 
+Per compilare da GitHub, apri [Actions → Compila APK Android](https://github.com/lucavalentebit/panik-attak/actions/workflows/build-android-apks.yml) e premi **Run workflow**. Al termine scarica **Panik Attak · Telefono** o **Panik Attak · Tablet** da **Artifacts**, estrai lo ZIP e apri l’APK su Android. Ogni anteprima si installa come app separata e parte con dati propri.
+
 Configura Android SDK 35 in `local.properties` (`sdk.dir=...`) oppure tramite `ANDROID_HOME`, quindi:
 
 ```sh

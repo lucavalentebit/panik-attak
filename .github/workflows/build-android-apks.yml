@@ -1,0 +1,66 @@
+name: Compila APK Android
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/build-android-apks.yml
+      - app/build.gradle
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: APK ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: Telefono
+            tablet: 'false'
+            package: it.panikattak.app
+            apk: Panik-Attak-Telefono.apk
+          - device: Tablet
+            tablet: 'true'
+            package: it.panikattak.app.tablet
+            apk: Panik-Attak-Tablet.apk
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compila e firma l’anteprima
+        env:
+          TABLET: ${{ matrix.tablet }}
+          PACKAGE_NAME: ${{ matrix.package }}
+          APK_NAME: ${{ matrix.apk }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          preview_id="r${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+
+          bash gradlew assembleRelease -PtabletApk="$TABLET" -PpreviewId="$preview_id"
+          openssl rand -hex 32 > "$work/password"
+          keytool -genkeypair -storetype PKCS12 -keystore "$work/preview.p12" \
+            -storepass:file "$work/password" -alias preview -keyalg RSA -keysize 2048 \
+            -validity 365 -dname 'CN=Panik Attak Anteprima'
+
+          mkdir apks
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
+          "$tools/apksigner" sign --v4-signing-enabled false --ks "$work/preview.p12" \
+            --ks-key-alias preview --ks-pass "file:$work/password" --out "apks/$APK_NAME" "$work/aligned.apk"
+          "$tools/apksigner" verify "apks/$APK_NAME"
+          "$tools/aapt" dump badging "apks/$APK_NAME" > "$work/badging"
+          grep -F "package: name='$PACKAGE_NAME.preview.$preview_id'" "$work/badging"
+          if grep -q '^application-debuggable' "$work/badging"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panik Attak · ${{ matrix.device }}
+          path: apks/
+          if-no-files-found: error
