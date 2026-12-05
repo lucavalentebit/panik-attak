@@ -1,0 +1,65 @@
+name: Pubblica Alpha 9 con installazione separata
+on:
+  push:
+    branches: [codex/publish-alpha9-standalone]
+    paths: [.github/workflows/standalone-alpha9.yml]
+
+permissions:
+  contents: write
+
+concurrency: standalone-alpha-9
+
+env:
+  TAG: v3.0-alpha.9-standalone
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v3.0-alpha.9-standalone
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compila, firma e verifica gli APK
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          openssl rand -hex 32 > "$work/password"
+          keytool -genkeypair -storetype PKCS12 -keystore "$work/alpha9.p12" -storepass:file "$work/password" -alias panik-alpha9 -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Panik Attak Alpha 9'
+          mkdir dist
+          for variant in tablet phone; do
+            if [[ "$variant" = tablet ]]; then
+              tablet=true
+              name=Panik-Attak-Tablet-Alpha-9.apk
+              id=it.panikattak.app.tablet.alpha9
+            else
+              tablet=false
+              name=Panik-Attak-Alpha-9.apk
+              id=it.panikattak.app.alpha9
+            fi
+            bash gradlew --max-workers=2 -PtabletApk="$tablet" assembleRelease
+            "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
+            "$tools/apksigner" sign --v4-signing-enabled false --ks "$work/alpha9.p12" --ks-key-alias panik-alpha9 --ks-pass "file:$work/password" --out "dist/$name" "$work/aligned.apk"
+            "$tools/apksigner" verify --verbose "dist/$name"
+            "$tools/zipalign" -c -P 16 4 "dist/$name"
+            "$tools/aapt" dump badging "dist/$name" > "$work/badging"
+            grep -F "package: name='$id' versionCode='17' versionName='3.0-alpha.9'" "$work/badging"
+            if grep -q '^application-debuggable' "$work/badging"; then exit 1; fi
+          done
+      - name: Carica e pubblica la prerelease
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" dist/*.apk --clobber
+          mkdir downloaded
+          gh release download "$TAG" -D downloaded -p '*.apk'
+          for apk in dist/*.apk; do cmp "$apk" "downloaded/${apk##*/}"; done
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --json url,isDraft,assets
