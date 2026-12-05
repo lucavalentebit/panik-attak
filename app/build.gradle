@@ -6,8 +6,8 @@ android {
     androidResources { noCompress 'tflite' }
     defaultConfig { applicationId 'it.panikattak.app'; minSdk 26; targetSdk 35; versionCode 17; versionName '3.0-alpha.9'; testInstrumentationRunner project.findProperty('testRunner') ?: 'it.panikattak.app.AlarmSmoke' }
     defaultConfig {
-        manifestPlaceholders = [appLabel: tabletApk ? 'Panik Attak Tablet' : 'Panik Attak']
-        if (tabletApk) applicationIdSuffix '.tablet'
+        manifestPlaceholders = [appLabel: tabletApk ? 'Panik Attak Tablet Alpha 9' : 'Panik Attak Alpha 9']
+        applicationIdSuffix tabletApk ? '.tablet.alpha9' : '.alpha9'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
